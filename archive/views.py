@@ -8,6 +8,7 @@ from flask import abort, g, redirect, render_template, request, send_file, sessi
 from archive.access import admit, eligible, room_access, set_admin
 from archive.db import connect
 from archive.lifecycle import FILES
+from archive.topics import change_topic
 
 
 def register(app):
@@ -125,6 +126,14 @@ def register(app):
             return redirect(url_for("room",rid=rid))
         entries = g.db.execute("SELECT author,body FROM chat_entry WHERE room=%s ORDER BY id",(rid,)).fetchall()
         return render_template("room.html", item=item, entries=entries)
+
+    @app.route("/topics",methods=["GET","POST"])
+    @authenticated
+    def topics():
+        if request.method == "POST":
+            change_topic(g.db, request.form)
+            return redirect(url_for("topics"))
+        return render_template("topics.html", topics=g.db.execute("SELECT * FROM topic ORDER BY name,id").fetchall())
 
     @app.post("/admin/role")
     @authenticated

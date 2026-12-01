@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from archive.db import connect
+from archive.lifecycle import reconcile
 
 
 def migrate():
@@ -11,6 +12,7 @@ def migrate():
             if not db.execute("SELECT 1 FROM migrations WHERE name=%s", (path.name,)).fetchone():
                 db.execute(path.read_text(encoding="utf-8"))
                 db.execute("INSERT INTO migrations VALUES (%s)", (path.name,))
+        reconcile(db)
 
 
 if __name__ == "__main__":

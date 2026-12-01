@@ -6,6 +6,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes:
       - database:/var/lib/postgresql/data
+      - socket:/var/run/postgresql
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-d", "archive"]
@@ -18,15 +19,19 @@ services:
       db:
         condition: service_healthy
     environment:
-      PGHOST: db
+      PGHOST: /var/run/postgresql
       PGDATABASE: archive
       PGUSER: postgres
       PGPASSWORD: ${POSTGRES_PASSWORD}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
       SESSION_KEY: ${SESSION_KEY:?set SESSION_KEY}
       TZ: ${TZ:-UTC}
     ports:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-18473}:8000"
     volumes:
+      - socket:/var/run/postgresql
       - files:/files
     restart: unless-stopped
     healthcheck:
@@ -34,6 +39,27 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+  backup:
+    image: pgvector/pgvector:0.8.1-pg17@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: /var/run/postgresql
+      PGDATABASE: archive
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TZ: ${TZ:-UTC}
+      BACKUP_HOUR: ${BACKUP_HOUR:-03}
+    volumes:
+      - socket:/var/run/postgresql
+      - files:/files
+      - ${BACKUP_VOLUME:-backups}:/backups
+      - ./ops:/ops:ro
+    entrypoint: ["sh","/ops/daily.sh"]
+    restart: unless-stopped
 volumes:
+  backups:
+  socket:
   database:
   files:
