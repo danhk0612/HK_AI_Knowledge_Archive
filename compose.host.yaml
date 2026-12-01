@@ -1,0 +1,9 @@
+services:
+  web:
+    network_mode: host
+    ports: !reset []
+    command: ["sh", "-ec", "python -m archive.migrate && exec gunicorn --bind 127.0.0.1:${WEB_PORT:-18473} --workers 2 archive.web:app"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${WEB_PORT:-18473}/health',timeout=3)"]
+  analysis:
+    network_mode: host

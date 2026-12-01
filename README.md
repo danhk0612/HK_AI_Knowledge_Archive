@@ -53,3 +53,8 @@ docker compose -p archive-restore run --rm --no-deps --entrypoint sh backup /ops
 ```sh
 docker compose exec -T web python -m unittest discover -s tests -v
 ```
+
+### Linux 호스트 네트워크와 HTTPS 도메인
+브리지의 외부 DNS 조회가 제한된 설치에서는 `.env`에 `COMPOSE_FILE=compose.yaml:compose.host.yaml`을 추가한 뒤 기존 Compose 프로젝트명으로 웹을 재생성한다. 예를 들어 `docker compose up -d --no-deps --wait web`을 실행한다. 웹 서버는 호스트의 `127.0.0.1:${WEB_PORT:-18473}`에서 수신한다. 선택형 analysis 워커에도 같은 네트워크를 적용한다. PostgreSQL은 전용 소켓으로 연결한다.
+
+DSM 역방향 프록시의 원본은 HTTPS 도메인과 443번 포트, 대상은 HTTP와 127.0.0.1 및 웹 포트로 설정한다. 해당 도메인의 DNS 레코드와 인증서가 필요하다. 기본 브리지로 되돌리려면 COMPOSE_FILE 설정을 제거하고 웹 및 가동 중인 analysis 워커를 재생성한다.
