@@ -65,6 +65,7 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertIn(
                 "가나다", client.get("/library?q=가나").get_data(as_text=True)
             )
+            self.assertEqual(client.get("/timeline").status_code, 200)
             self.assertEqual(client.get("/admin").status_code, 200)
             self.assertEqual(
                 client.post("/rooms", data={"name": "방"}).status_code, 403

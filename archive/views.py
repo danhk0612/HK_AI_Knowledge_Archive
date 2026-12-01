@@ -159,7 +159,7 @@ def register(app):
     @authenticated
     def timeline():
         rows = g.db.execute("""SELECT m.*,coalesce(t.name,'미분류') topic,c.summary,
-            coalesce(to_char(m.sent_at,'YYYY-MM-DD'),'날짜 미상') day FROM message m
+            coalesce(to_char(m.sent_at,'YYYY-MM-DD'),'날짜 미상') AS day FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
             WHERE NOT deleted ORDER BY m.sent_at DESC NULLS LAST,m.id DESC LIMIT 200""").fetchall()
         days = [

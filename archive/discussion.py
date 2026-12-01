@@ -8,11 +8,12 @@ def summarize_group(db, invoke=call):
         "SELECT pg_try_advisory_xact_lock(897666) AS acquired"
     ).fetchone()["acquired"]:
         return False
-    group = db.execute("""SELECT m.sent_at::date day,c.topic FROM classification c JOIN message m USING(chat,id)
-        WHERE c.topic IS NOT NULL AND m.sent_at IS NOT NULL AND NOT deleted AND c.summary IS NOT NULL
-        GROUP BY m.sent_at::date,c.topic HAVING count(*)>=2 AND NOT EXISTS
-        (SELECT 1 FROM discussion d WHERE d.day=m.sent_at::date AND d.topic=c.topic)
-        ORDER BY day,c.topic LIMIT 1""").fetchone()
+    group = db.execute("""SELECT groups.day,groups.topic FROM (
+          SELECT m.sent_at::date AS day,c.topic FROM classification c JOIN message m USING(chat,id)
+          WHERE c.topic IS NOT NULL AND m.sent_at IS NOT NULL AND NOT deleted AND c.summary IS NOT NULL
+          GROUP BY m.sent_at::date,c.topic HAVING count(*)>=2
+        ) groups LEFT JOIN discussion d USING(day,topic) WHERE d.id IS NULL
+        ORDER BY groups.day,groups.topic LIMIT 1""").fetchone()
     if not group:
         return False
     query = """SELECT m.chat,m.id,m.version,c.summary FROM message m JOIN classification c USING(chat,id)
