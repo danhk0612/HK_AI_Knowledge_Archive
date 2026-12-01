@@ -73,9 +73,11 @@ class Gateways(ArchiveFixture, unittest.TestCase):
         )
 
     def test_router_default_and_disabled_direct(self):
-        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
-            with self.assertRaises(Unavailable):
-                call("summary", {})
+        with (
+            patch.dict(os.environ, {"OPENAI_API_KEY": ""}),
+            self.assertRaises(Unavailable),
+        ):
+            call("summary", {})
         self.post.assert_not_called()
         self.assertIsNone(self.db.execute("SELECT id FROM ai_usage").fetchone())
         self.post.return_value.json.return_value = {"usage": {"cost": "0.25"}}
