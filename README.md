@@ -23,6 +23,11 @@ Telegram 연결 실험은 보류되어 있다. OIDC 코드는 OIDC_CLIENT_ID, OI
 
 OpenRouter도 기본 비활성이다. 운영 승인 후에만 관리 화면에서 역할별 모델·허용 Provider·월간 한도·호출 예약액을 설정하고 키와 ENABLE_OPENROUTER를 설정한다. 분석 워커는 docker compose --profile analysis up -d --build로 실행한다. DAILY_HOUR 기본값은 02시, TZ 미설정 시 UTC다. 미확정 호출 결과는 예약 상태를 유지한다. 모델이나 Provider로 자동 재시도하지 않는다. 웹에 붙여넣은 대화는 원본 색인으로 보내지 않는다.
 
+### OpenAI 공식 API 직접 연결
+승인된 시험을 시작할 때 서버의 .env에 OPENAI_API_KEY와 ENABLE_OPENAI=1을 설정하고 사용하는 web 및 analysis 컨테이너를 재생성한다. 관리자 화면에서 역할마다 ‘OpenAI 공식 API’와 해당 역할을 지원하는 OpenAI 모델 ID를 선택한다. 기본 연결은 OpenRouter다. 직접 연결의 채팅 요청은 store=false로 보내며 데이터 보관 조건은 OpenAI 프로젝트 설정과 약관을 확인한다.
+
+직접 연결에서는 응답에 실제 청구액이 없어 성공한 호출도 설정한 호출 예약액 전체를 월간 예산에서 예약 상태로 유지한다. 예약액은 청구액 추정치로 정산하지 않는다. 입력·출력 한도를 고려해 예약액을 설정한다. 임베딩 연결을 바꾸면 새 임베딩과 기존 색인이 분리되므로 기존 자료의 의미 검색에는 재색인이 필요하다.
+
 ## 백업과 격리 복원
 
 매일 BACKUP_HOUR(기본 03시) 이후 첫 확인에서 백업한다. 기본 저장소는 전용 backups 볼륨이다. BACKUP_VOLUME에 암호화된 절대 경로를 설정할 수 있다. 관리자 화면 또는 다음 명령으로 별도의 백업을 만들 수 있다.

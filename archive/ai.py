@@ -39,25 +39,31 @@ def reserve(db, role):
 
 
 def call(role, payload):
-    key = os.getenv("OPENROUTER_API_KEY")
-    if not key or os.getenv("ENABLE_OPENROUTER") != "1":
-        raise Unavailable("외부 AI 연결이 꺼져 있습니다.")
     with connect() as db:
         policy, entry = reserve(db, role)
+        gateway = policy["gateway"]
+        key = os.getenv(f"{gateway.upper()}_API_KEY")
+        if not key or os.getenv(f"ENABLE_{gateway.upper()}") != "1":
+            raise Unavailable("선택한 AI 연결이 꺼져 있습니다.")
     endpoint = "embeddings" if role == "embedding" else "chat/completions"
-    data = {
-        **payload,
-        "model": policy["model"],
-        "provider": {
+    data = {**payload, "model": policy["model"]}
+    if gateway == "openai":
+        base_url = "https://api.openai.com/v1/"
+        if role != "embedding":
+            data["store"] = False
+            if "max_tokens" in data:
+                data["max_completion_tokens"] = data.pop("max_tokens")
+    else:
+        base_url = "https://openrouter.ai/api/v1/"
+        data["provider"] = {
             "only": [policy["provider"]],
             "allow_fallbacks": False,
             "data_collection": "deny",
             "zdr": True,
-        },
-    }
+        }
     try:
         response = requests.post(
-            "https://openrouter.ai/api/v1/" + endpoint,
+            base_url + endpoint,
             json=data,
             headers={"Authorization": "Bearer " + key},
             timeout=(5, 60),
@@ -65,6 +71,11 @@ def call(role, payload):
         )
         response.raise_for_status()
         result = response.json()
+        if gateway == "openai":
+            # OpenAI reports tokens, not the billed USD amount. Keep the reservation.
+            result["data" if role == "embedding" else "choices"][0]
+            model = policy["model"]
+            return (f"openai-direct:{model}" if role == "embedding" else model), result
         cost = Decimal(str(result["usage"]["cost"]))
         if not cost.is_finite() or cost < 0:
             raise ValueError()
@@ -73,6 +84,7 @@ def call(role, payload):
         ValueError,
         KeyError,
         TypeError,
+        IndexError,
         ArithmeticError,
     ) as exc:
         raise Unavailable(

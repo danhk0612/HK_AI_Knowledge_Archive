@@ -125,20 +125,27 @@ def register(app):
                 "vision",
             ):
                 abort(400)
+            gateway = form.get("gateway", "openrouter")
+            provider = (
+                "OpenAI" if gateway == "openai" else form.get("provider", "").strip()
+            )
+            if gateway not in ("openai", "openrouter") or not provider:
+                abort(400)
             g.db.execute("SELECT pg_advisory_xact_lock(897665)")
             g.db.execute(
                 "INSERT INTO ai_limit VALUES(true,%s) ON CONFLICT(singleton) DO UPDATE SET monthly_usd=excluded.monthly_usd",
                 (form["total"],),
             )
             g.db.execute(
-                """INSERT INTO ai_policy VALUES (%s,%s,%s,%s,%s) ON CONFLICT(role) DO UPDATE SET
-                model=excluded.model,provider=excluded.provider,monthly_usd=excluded.monthly_usd,request_usd=excluded.request_usd""",
+                """INSERT INTO ai_policy(role,model,provider,monthly_usd,request_usd,gateway) VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(role) DO UPDATE SET
+                gateway=excluded.gateway,model=excluded.model,provider=excluded.provider,monthly_usd=excluded.monthly_usd,request_usd=excluded.request_usd""",
                 (
                     form["role"],
                     form["model"],
-                    form["provider"],
+                    provider,
                     form["monthly"],
                     form["bound"],
+                    gateway,
                 ),
             )
             return redirect(url_for("admin"))
