@@ -5,6 +5,7 @@ from functools import wraps
 from authlib.integrations.flask_client import OAuth
 from flask import abort, g, redirect, render_template, request, send_file, session, url_for
 
+from archive.ai import Unavailable, answer
 from archive.access import admit, eligible, room_access, set_admin
 from archive.db import connect
 from archive.lifecycle import FILES
@@ -57,6 +58,40 @@ def register(app):
                 g.actor = actor
                 return fn(*args, **kwargs)
         return view
+
+    @app.route("/ask", methods=["GET","POST"])
+    @authenticated
+    def ask():
+        result,sources = "",[]
+        if request.method == "POST":
+            question = request.form["q"].strip()
+            if not 0 < len(question) <= 4000:
+                abort(400)
+            try:
+                result,sources = answer(g.db,question)
+            except Unavailable as error:
+                result = str(error)
+        return render_template("ask.html",answer=result,sources=sources)
+
+    @app.route("/admin", methods=["GET","POST"])
+    @authenticated
+    def admin():
+        if not g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone():
+            abort(403)
+        if request.method == "POST":
+            form = request.form
+            if form["role"] not in ("embedding","summary","web_chat","telegram_chat","vision"):
+                abort(400)
+            g.db.execute("SELECT pg_advisory_xact_lock(897665)")
+            g.db.execute("INSERT INTO ai_limit VALUES(true,%s) ON CONFLICT(singleton) DO UPDATE SET monthly_usd=excluded.monthly_usd",(form["total"],))
+            g.db.execute("""INSERT INTO ai_policy VALUES (%s,%s,%s,%s,%s) ON CONFLICT(role) DO UPDATE SET
+                model=excluded.model,provider=excluded.provider,monthly_usd=excluded.monthly_usd,request_usd=excluded.request_usd""",
+                (form["role"],form["model"],form["provider"],form["monthly"],form["bound"]))
+            return redirect(url_for("admin"))
+        return render_template("admin.html",policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
+            total=g.db.execute("SELECT monthly_usd FROM ai_limit").fetchone(),
+            users=g.db.execute("SELECT * FROM member ORDER BY id").fetchall(),
+            usage=g.db.execute("SELECT period,role,sum(amount) amount,settled FROM ai_usage GROUP BY period,role,settled ORDER BY period DESC").fetchall())
 
     @app.get("/library")
     @authenticated

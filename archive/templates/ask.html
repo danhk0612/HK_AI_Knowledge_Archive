@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block content %}<h1>자료에 질문</h1><form method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><textarea name="q" required maxlength="4000" aria-label="질문"></textarea><button>질문</button></form>{% if answer %}<pre>{{answer}}</pre>{% for mid in sources %}<a href="/source/{{mid}}">원본 #{{mid}}</a> {% endfor %}{% endif %}{% endblock %}

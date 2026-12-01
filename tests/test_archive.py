@@ -10,14 +10,15 @@ from archive.access import admit, room_access, set_admin
 from archive.lifecycle import apply, reconcile
 
 
-class ArchiveTest(unittest.TestCase):
+class ArchiveFixture:
     def setUp(self):
         self.db = connect()
         self.addCleanup(self.db.close)
         schema = "test_" + uuid4().hex
         self.db.execute(f"CREATE SCHEMA {schema}")
         self.db.execute(f"SET LOCAL search_path TO {schema},public")
-        self.db.execute(Path("archive/sql/001.sql").read_text())
+        for path in sorted(Path("archive/sql").glob("*.sql")):
+            self.db.execute(path.read_text())
         self.db.execute("INSERT INTO connection VALUES (true,-7)")
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -26,6 +27,7 @@ class ArchiveTest(unittest.TestCase):
     def event(self, version, **fields):
         return apply(self.db, -7, 1, version, root=self.root, **fields)
 
+class ArchiveTest(ArchiveFixture, unittest.TestCase):
     def test_replay_edit_delete(self):
         self.assertFalse(apply(self.db, -8, 1, 1))
         self.assertTrue(self.event(1, author=91, body="이전", files=[("../doc", BytesIO(b"abc"))]))

@@ -18,7 +18,7 @@ def health():
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", oidc=all(os.getenv(k) for k in ("OIDC_CLIENT_ID","OIDC_CLIENT_SECRET","OIDC_REDIRECT_URI")))
 
 from archive.views import register
 register(app)

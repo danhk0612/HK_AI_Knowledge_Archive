@@ -23,6 +23,8 @@ services:
       PGDATABASE: archive
       PGUSER: postgres
       PGPASSWORD: ${POSTGRES_PASSWORD}
+      ENABLE_OPENROUTER: ${ENABLE_OPENROUTER:-0}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
@@ -39,6 +41,25 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+  analysis:
+    profiles: ["analysis"]
+    build: .
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      PGHOST: /var/run/postgresql
+      PGDATABASE: archive
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      ENABLE_OPENROUTER: ${ENABLE_OPENROUTER:-0}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      DAILY_HOUR: ${DAILY_HOUR:-2}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - socket:/var/run/postgresql
+    command: ["python","-m","archive.daily"]
+    restart: unless-stopped
   backup:
     image: pgvector/pgvector:0.8.1-pg17@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
     depends_on:
