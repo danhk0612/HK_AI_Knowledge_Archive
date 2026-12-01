@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block content %}<h1>자료실</h1>
+<form><input name="q" placeholder="검색어" value="{{request.args.get('q','')}}"><input name="kind" placeholder="자료 유형"><input name="topic" placeholder="주제"><input name="tag" placeholder="태그"><input type="date" name="date"><button>검색</button></form>
+{% for r in rows %}<article><a href="/source/{{r.id}}">{{r.body or r.kind}}</a> {{r.sent_at}} {{r.topic or ''}}</article>{% else %}<p>검색된 자료가 없습니다.</p>{% endfor %}
+<h2>내 대화방</h2>{% for r in rooms %}<p><a href="/rooms/{{r.id}}">{{r.name}}</a></p>{% endfor %}
+<form method="post" action="/rooms"><input type="hidden" name="csrf" value="{{session.csrf}}"><input required name="name" placeholder="방 이름"><label><input type="checkbox" name="shared">그룹방</label><button>방 만들기</button></form>{% endblock %}

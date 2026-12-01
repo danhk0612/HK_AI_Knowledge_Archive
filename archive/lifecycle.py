@@ -1,0 +1,52 @@
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+import os
+
+LOCK = 897663
+FILES = Path("/files")
+
+
+def reconcile(db, root=FILES):
+    """Run at startup or after commit. Writers share this lock with cleanup."""
+    db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+    for path in root.glob("*.blob"):
+        if not db.execute("SELECT 1 FROM attachment WHERE object_key::text=%s", (path.stem,)).fetchone():
+            path.unlink(missing_ok=True)
+
+
+def apply(db, chat, message_id, version, *, author=None, sent_at=None, kind="text",
+          body="", deleted=False, files=(), root=FILES):
+    """Apply a normalized, ordered source event inside the caller's transaction."""
+    db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+    if not db.execute("SELECT 1 FROM connection WHERE chat=%s", (chat,)).fetchone():
+        return False
+    key = (chat, message_id)
+    old = db.execute("SELECT version,deleted FROM message WHERE chat=%s AND id=%s", key).fetchone()
+    if old and (old["deleted"] or (not deleted and old["version"] >= version)):
+        return False
+    db.execute("DELETE FROM attachment WHERE chat=%s AND id=%s", key)
+    if deleted:
+        db.execute("DELETE FROM classification WHERE chat=%s AND id=%s", key)
+    else:
+        db.execute("DELETE FROM classification WHERE chat=%s AND id=%s AND NOT manual", key)
+        db.execute("UPDATE classification SET summary=NULL,embedding=NULL,model=NULL WHERE chat=%s AND id=%s", key)
+    db.execute("""INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(chat,id) DO UPDATE SET
+        version=excluded.version,author=excluded.author,sent_at=excluded.sent_at,
+        kind=excluded.kind,body=excluded.body,deleted=excluded.deleted""",
+        (*key, version, None if deleted else author, None if deleted else sent_at,
+         None if deleted else kind, None if deleted else body, deleted))
+    if not deleted:
+        for filename, stream in files:
+            object_key = uuid4()
+            digest = sha256()
+            with (root / f"{object_key}.blob").open("xb") as out:
+                while chunk := stream.read(1024 * 1024):
+                    out.write(chunk)
+                    digest.update(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            db.execute("INSERT INTO attachment VALUES (%s,%s,%s,%s,%s)",
+                       (*key, object_key, filename, digest.hexdigest()))
+    return True

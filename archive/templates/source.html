@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block content %}<h1>원본 #{{row.id}}</h1><time>{{row.sent_at}}</time><pre>{{row.body}}</pre>{% for f in files %}<p><a href="/file/{{f.object_key}}">{{f.filename}}</a></p>{% endfor %}{% endblock %}
