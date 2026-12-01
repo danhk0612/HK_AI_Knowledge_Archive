@@ -1,7 +1,7 @@
+import os
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
-import os
 
 LOCK = 897663
 FILES = Path("/files")
@@ -11,32 +11,73 @@ def reconcile(db, root=FILES):
     """Run at startup or after commit. Writers share this lock with cleanup."""
     db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
     for path in root.glob("*.blob"):
-        if not db.execute("SELECT 1 FROM attachment WHERE object_key::text=%s", (path.stem,)).fetchone():
+        if not db.execute(
+            "SELECT 1 FROM attachment WHERE object_key::text=%s", (path.stem,)
+        ).fetchone():
             path.unlink(missing_ok=True)
 
 
-def apply(db, chat, message_id, version, *, author=None, sent_at=None, kind="text",
-          body="", deleted=False, files=(), root=FILES):
+def apply(
+    db,
+    chat,
+    message_id,
+    version,
+    *,
+    author=None,
+    sent_at=None,
+    kind="text",
+    body="",
+    deleted=False,
+    files=(),
+    root=FILES,
+):
     """Apply a normalized, ordered source event inside the caller's transaction."""
     db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
     if not db.execute("SELECT 1 FROM connection WHERE chat=%s", (chat,)).fetchone():
         return False
     key = (chat, message_id)
-    old = db.execute("SELECT version,deleted FROM message WHERE chat=%s AND id=%s", key).fetchone()
+    old = db.execute(
+        "SELECT version,deleted FROM message WHERE chat=%s AND id=%s", key
+    ).fetchone()
     if old and (old["deleted"] or (not deleted and old["version"] >= version)):
         return False
+    db.execute(
+        "DELETE FROM chat_entry WHERE id IN (SELECT entry FROM citation WHERE chat=%s AND id=%s)",
+        key,
+    )
+    db.execute(
+        """DELETE FROM daily_result d USING classification c, topic t WHERE
+        d.chat=c.chat AND d.id=c.id AND c.topic=t.id AND t.source_chat=%s AND t.source_id=%s""",
+        key,
+    )
+    db.execute("DELETE FROM topic WHERE source_chat=%s AND source_id=%s", key)
+    db.execute("DELETE FROM daily_result WHERE chat=%s AND id=%s", key)
     db.execute("DELETE FROM attachment WHERE chat=%s AND id=%s", key)
     if deleted:
         db.execute("DELETE FROM classification WHERE chat=%s AND id=%s", key)
     else:
-        db.execute("DELETE FROM classification WHERE chat=%s AND id=%s AND NOT manual", key)
-        db.execute("UPDATE classification SET summary=NULL,embedding=NULL,model=NULL WHERE chat=%s AND id=%s", key)
-    db.execute("""INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted)
+        db.execute(
+            "DELETE FROM classification WHERE chat=%s AND id=%s AND NOT manual", key
+        )
+        db.execute(
+            "UPDATE classification SET summary=NULL,embedding=NULL,model=NULL WHERE chat=%s AND id=%s",
+            key,
+        )
+    db.execute(
+        """INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(chat,id) DO UPDATE SET
         version=excluded.version,author=excluded.author,sent_at=excluded.sent_at,
-        kind=excluded.kind,body=excluded.body,deleted=excluded.deleted""",
-        (*key, version, None if deleted else author, None if deleted else sent_at,
-         None if deleted else kind, None if deleted else body, deleted))
+        kind=excluded.kind,body=excluded.body,deleted=excluded.deleted,metadata=NULL,file_status=NULL""",
+        (
+            *key,
+            version,
+            None if deleted else author,
+            None if deleted else sent_at,
+            None if deleted else kind,
+            None if deleted else body,
+            deleted,
+        ),
+    )
     if not deleted:
         for filename, stream in files:
             object_key = uuid4()
@@ -47,6 +88,8 @@ def apply(db, chat, message_id, version, *, author=None, sent_at=None, kind="tex
                     digest.update(chunk)
                 out.flush()
                 os.fsync(out.fileno())
-            db.execute("INSERT INTO attachment VALUES (%s,%s,%s,%s,%s)",
-                       (*key, object_key, filename, digest.hexdigest()))
+            db.execute(
+                "INSERT INTO attachment VALUES (%s,%s,%s,%s,%s)",
+                (*key, object_key, filename, digest.hexdigest()),
+            )
     return True

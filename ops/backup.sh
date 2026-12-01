@@ -9,7 +9,7 @@ export stage
 psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SELECT pg_advisory_xact_lock(897663);
-\! pg_dump --no-owner --no-acl -Fc -f "$stage/archive.dump" && tar -C /files -cf "$stage/files.tar" . && touch "$stage/complete"
+\! pg_dump --no-owner --no-acl -Fc -f "$stage/archive.dump" && psql -XAt -v ON_ERROR_STOP=1 -c "SELECT object_key FROM attachment ORDER BY object_key" > "$stage/objects" && sed "s/$/.blob/" "$stage/objects" > "$stage/paths" && tar -C /files -cf "$stage/files.tar" -T "$stage/paths" && touch "$stage/complete"
 COMMIT;
 SQL
 test -f "$stage/complete"

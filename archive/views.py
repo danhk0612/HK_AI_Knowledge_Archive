@@ -1,12 +1,22 @@
 import os
 import secrets
 from functools import wraps
+from itertools import groupby
 
 from authlib.integrations.flask_client import OAuth
-from flask import abort, g, redirect, render_template, request, send_file, session, url_for
+from flask import (
+    abort,
+    g,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    session,
+    url_for,
+)
 
-from archive.ai import Unavailable, answer
 from archive.access import admit, eligible, room_access, set_admin
+from archive.ai import Unavailable, answer
 from archive.db import connect
 from archive.lifecycle import FILES
 from archive.topics import change_topic
@@ -15,17 +25,25 @@ from archive.topics import change_topic
 def register(app):
     oauth = OAuth(app)
     oidc = None
-    if all(os.getenv(k) for k in ("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URI")):
-        oidc = oauth.register("telegram", client_id=os.environ["OIDC_CLIENT_ID"],
+    if all(
+        os.getenv(k)
+        for k in ("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URI")
+    ):
+        oidc = oauth.register(
+            "telegram",
+            client_id=os.environ["OIDC_CLIENT_ID"],
             client_secret=os.environ["OIDC_CLIENT_SECRET"],
             server_metadata_url="https://oauth.telegram.org/.well-known/openid-configuration",
-            client_kwargs={"scope":"openid profile", "code_challenge_method":"S256"})
+            client_kwargs={"scope": "openid profile", "code_challenge_method": "S256"},
+        )
 
     @app.get("/login")
     def login():
         if not oidc:
             abort(503)
-        return oidc.authorize_redirect(os.environ["OIDC_REDIRECT_URI"], nonce=secrets.token_urlsafe(32))
+        return oidc.authorize_redirect(
+            os.environ["OIDC_REDIRECT_URI"], nonce=secrets.token_urlsafe(32)
+        )
 
     @app.get("/callback")
     def callback():
@@ -34,7 +52,11 @@ def register(app):
         token = oidc.authorize_access_token()
         claims = token.get("userinfo", {})
         user_id = str(claims.get("id", ""))
-        if not user_id.isascii() or not user_id.isdigit() or not 0 < int(user_id) < 2**63:
+        if (
+            not user_id.isascii()
+            or not user_id.isdigit()
+            or not 0 < int(user_id) < 2**63
+        ):
             abort(403)
         with connect() as db:
             admit(db, int(user_id))
@@ -49,7 +71,8 @@ def register(app):
             if not actor:
                 abort(401)
             if request.method == "POST" and not secrets.compare_digest(
-                    session.get("csrf","!"),request.form.get("csrf","")):
+                session.get("csrf", "!"), request.form.get("csrf", "")
+            ):
                 abort(403)
             with connect() as db:
                 if not eligible(db, actor):
@@ -57,74 +80,145 @@ def register(app):
                 g.db = db
                 g.actor = actor
                 return fn(*args, **kwargs)
+
         return view
 
-    @app.route("/ask", methods=["GET","POST"])
+    @app.route("/ask", methods=["GET", "POST"])
     @authenticated
     def ask():
-        result,sources = "",[]
+        result, sources = "", []
         if request.method == "POST":
             question = request.form["q"].strip()
             if not 0 < len(question) <= 4000:
                 abort(400)
             try:
-                result,sources = answer(g.db,question)
+                result, sources = answer(g.db, question)
             except Unavailable as error:
                 result = str(error)
-        return render_template("ask.html",answer=result,sources=sources)
+        return render_template("ask.html", answer=result, sources=sources)
 
-    @app.route("/admin", methods=["GET","POST"])
+    @app.route("/admin", methods=["GET", "POST"])
     @authenticated
     def admin():
-        if not g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone():
+        if not g.db.execute(
+            "SELECT 1 FROM member WHERE id=%s AND admin", (g.actor,)
+        ).fetchone():
             abort(403)
         if request.method == "POST":
             form = request.form
-            if form["role"] not in ("embedding","summary","web_chat","telegram_chat","vision"):
+            if form.get("action") == "backup":
+                g.db.execute("INSERT INTO backup_request DEFAULT VALUES")
+                return redirect(url_for("admin"))
+            if form.get("action") == "retention":
+                days = form.get("days", "").strip()
+                if days and (not days.isdigit() or not 1 <= int(days) <= 365000):
+                    abort(400)
+                g.db.execute(
+                    "UPDATE retention SET days=%s", (int(days) if days else None,)
+                )
+                return redirect(url_for("admin"))
+            if form["role"] not in (
+                "embedding",
+                "summary",
+                "web_chat",
+                "telegram_chat",
+                "vision",
+            ):
                 abort(400)
             g.db.execute("SELECT pg_advisory_xact_lock(897665)")
-            g.db.execute("INSERT INTO ai_limit VALUES(true,%s) ON CONFLICT(singleton) DO UPDATE SET monthly_usd=excluded.monthly_usd",(form["total"],))
-            g.db.execute("""INSERT INTO ai_policy VALUES (%s,%s,%s,%s,%s) ON CONFLICT(role) DO UPDATE SET
+            g.db.execute(
+                "INSERT INTO ai_limit VALUES(true,%s) ON CONFLICT(singleton) DO UPDATE SET monthly_usd=excluded.monthly_usd",
+                (form["total"],),
+            )
+            g.db.execute(
+                """INSERT INTO ai_policy VALUES (%s,%s,%s,%s,%s) ON CONFLICT(role) DO UPDATE SET
                 model=excluded.model,provider=excluded.provider,monthly_usd=excluded.monthly_usd,request_usd=excluded.request_usd""",
-                (form["role"],form["model"],form["provider"],form["monthly"],form["bound"]))
+                (
+                    form["role"],
+                    form["model"],
+                    form["provider"],
+                    form["monthly"],
+                    form["bound"],
+                ),
+            )
             return redirect(url_for("admin"))
-        return render_template("admin.html",policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
+        return render_template(
+            "admin.html",
+            backups=g.db.execute(
+                "SELECT * FROM backup_request ORDER BY id DESC LIMIT 5"
+            ).fetchall(),
+            policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
             total=g.db.execute("SELECT monthly_usd FROM ai_limit").fetchone(),
             users=g.db.execute("SELECT * FROM member ORDER BY id").fetchall(),
-            usage=g.db.execute("SELECT period,role,sum(amount) amount,settled FROM ai_usage GROUP BY period,role,settled ORDER BY period DESC").fetchall())
+            usage=g.db.execute(
+                "SELECT period,role,sum(amount) amount,settled FROM ai_usage GROUP BY period,role,settled ORDER BY period DESC"
+            ).fetchall(),
+        )
+
+    @app.get("/timeline")
+    @authenticated
+    def timeline():
+        rows = g.db.execute("""SELECT m.*,coalesce(t.name,'미분류') topic,c.summary,
+            coalesce(to_char(m.sent_at,'YYYY-MM-DD'),'날짜 미상') day FROM message m
+            LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
+            WHERE NOT deleted ORDER BY m.sent_at DESC NULLS LAST,m.id DESC LIMIT 200""").fetchall()
+        days = [
+            (day, list(items)) for day, items in groupby(rows, key=lambda r: r["day"])
+        ]
+        return render_template("timeline.html", days=days)
 
     @app.get("/library")
     @authenticated
     def library():
-        rows = g.db.execute("""SELECT m.*, t.name topic FROM message m
+        rows = g.db.execute(
+            """SELECT m.*, t.name topic FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
             WHERE NOT deleted AND strpos(lower(coalesce(body,'')),lower(%s))>0
             AND (%s='' OR kind=%s) AND (%s='' OR t.name=%s)
             AND (nullif(%s,'')::date IS NULL OR sent_at::date=nullif(%s,'')::date)
             AND (%s='' OR %s=ANY(t.tags)) ORDER BY sent_at DESC NULLS LAST,id DESC LIMIT 100""",
-            (request.args.get("q",""), *(v for key in ("kind","topic","date","tag")
-              for v in [request.args.get(key,"")]*2))).fetchall()
-        rooms = g.db.execute("""SELECT * FROM room WHERE owner=%s OR
+            (
+                request.args.get("q", ""),
+                *(
+                    v
+                    for key in ("kind", "topic", "date", "tag")
+                    for v in [request.args.get(key, "")] * 2
+                ),
+            ),
+        ).fetchall()
+        rooms = g.db.execute(
+            """SELECT * FROM room WHERE owner=%s OR
             (shared AND EXISTS(SELECT 1 FROM invitation WHERE room=room.id AND member=%s))
-            ORDER BY id""", (g.actor,g.actor)).fetchall()
+            ORDER BY id""",
+            (g.actor, g.actor),
+        ).fetchall()
         return render_template("library.html", rows=rows, rooms=rooms)
 
     @app.get("/source/<int:mid>")
     @authenticated
     def source(mid):
-        row = g.db.execute("SELECT * FROM message WHERE id=%s AND NOT deleted",(mid,)).fetchone()
+        row = g.db.execute(
+            "SELECT * FROM message WHERE id=%s AND NOT deleted", (mid,)
+        ).fetchone()
         if not row:
             abort(404)
-        files = g.db.execute("SELECT object_key,filename FROM attachment WHERE id=%s",(mid,)).fetchall()
+        files = g.db.execute(
+            "SELECT object_key,filename FROM attachment WHERE id=%s", (mid,)
+        ).fetchall()
         return render_template("source.html", row=row, files=files)
 
     @app.get("/file/<uuid:key>")
     @authenticated
     def attachment(key):
-        row = g.db.execute("SELECT filename FROM attachment JOIN message USING(chat,id) WHERE object_key=%s AND NOT deleted",(key,)).fetchone()
+        row = g.db.execute(
+            "SELECT filename FROM attachment JOIN message USING(chat,id) WHERE object_key=%s AND NOT deleted",
+            (key,),
+        ).fetchone()
         if not row:
             abort(404)
-        return send_file(FILES / f"{key}.blob",download_name=row["filename"],as_attachment=True)
+        return send_file(
+            FILES / f"{key}.blob", download_name=row["filename"], as_attachment=True
+        )
 
     @app.post("/rooms")
     @authenticated
@@ -132,50 +226,108 @@ def register(app):
         name = request.form["name"].strip()
         if not name:
             abort(400)
-        rid = g.db.execute("INSERT INTO room(owner,name,shared) VALUES(%s,%s,%s) RETURNING id",
-            (g.actor,name,request.form.get("shared")=="on")).fetchone()["id"]
+        rid = g.db.execute(
+            "INSERT INTO room(owner,name,shared) VALUES(%s,%s,%s) RETURNING id",
+            (g.actor, name, request.form.get("shared") == "on"),
+        ).fetchone()["id"]
         return redirect(url_for("room", rid=rid))
 
-    @app.route("/rooms/<int:rid>",methods=["GET","POST"])
+    @app.route("/rooms/<int:rid>", methods=["GET", "POST"])
     @authenticated
     def room(rid):
-        item = room_access(g.db,rid,g.actor)
+        item = room_access(g.db, rid, g.actor)
         if request.method == "POST":
             action = request.form["action"]
-            if action == "post":
-                g.db.execute("INSERT INTO chat_entry(room,author,body) VALUES (%s,%s,%s)",(rid,g.actor,request.form["body"]))
+            if action == "ask":
+                question = request.form["body"].strip()
+                if not 0 < len(question) <= 4000:
+                    abort(400)
+                # Only user-authored entries in this room can be used as context.
+                history = g.db.execute(
+                    "SELECT body FROM chat_entry WHERE room=%s AND NOT generated ORDER BY id DESC LIMIT 6",
+                    (rid,),
+                ).fetchall()
+                try:
+                    response, ids = answer(
+                        g.db,
+                        question,
+                        history=[r["body"][:500] for r in reversed(history)],
+                    )
+                except Unavailable as error:
+                    abort(503, description=str(error))
+                g.db.execute("SELECT pg_advisory_xact_lock(897663)")
+                room_access(g.db, rid, g.actor)
+                g.db.execute(
+                    "INSERT INTO chat_entry(room,author,body) VALUES (%s,%s,%s)",
+                    (rid, g.actor, question),
+                )
+                entry = g.db.execute(
+                    "INSERT INTO chat_entry(room,author,body,generated) VALUES (%s,%s,%s,true) RETURNING id",
+                    (rid, g.actor, response),
+                ).fetchone()["id"]
+                for mid in ids:
+                    g.db.execute(
+                        "INSERT INTO citation SELECT %s,chat,id,version FROM message WHERE id=%s AND NOT deleted",
+                        (entry, mid),
+                    )
+            elif action == "post":
+                g.db.execute(
+                    "INSERT INTO chat_entry(room,author,body) VALUES (%s,%s,%s)",
+                    (rid, g.actor, request.form["body"]),
+                )
             elif item["owner"] != g.actor:
                 abort(403)
             elif action == "rename":
-                g.db.execute("UPDATE room SET name=%s WHERE id=%s",(request.form["name"],rid))
-            elif item["shared"] and action in ("invite","remove"):
+                g.db.execute(
+                    "UPDATE room SET name=%s WHERE id=%s", (request.form["name"], rid)
+                )
+            elif item["shared"] and action in ("invite", "remove"):
                 target = request.form.get("member", type=int)
-                if not g.db.execute("SELECT 1 FROM member WHERE id=%s",(target,)).fetchone():
+                if not g.db.execute(
+                    "SELECT 1 FROM member WHERE id=%s", (target,)
+                ).fetchone():
                     abort(404)
                 if action == "invite":
-                    g.db.execute("INSERT INTO invitation VALUES (%s,%s) ON CONFLICT DO NOTHING",(rid,target))
+                    g.db.execute(
+                        "INSERT INTO invitation VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                        (rid, target),
+                    )
                 else:
-                    g.db.execute("DELETE FROM invitation WHERE room=%s AND member=%s",(rid,target))
+                    g.db.execute(
+                        "DELETE FROM invitation WHERE room=%s AND member=%s",
+                        (rid, target),
+                    )
             else:
                 abort(400)
-            return redirect(url_for("room",rid=rid))
-        entries = g.db.execute("SELECT author,body FROM chat_entry WHERE room=%s ORDER BY id",(rid,)).fetchall()
+            return redirect(url_for("room", rid=rid))
+        entries = g.db.execute(
+            "SELECT e.author,e.body,e.generated,ARRAY(SELECT c.id FROM citation c WHERE c.entry=e.id) sources FROM chat_entry e WHERE room=%s ORDER BY id",
+            (rid,),
+        ).fetchall()
         return render_template("room.html", item=item, entries=entries)
 
-    @app.route("/topics",methods=["GET","POST"])
+    @app.route("/topics", methods=["GET", "POST"])
     @authenticated
     def topics():
         if request.method == "POST":
             change_topic(g.db, request.form)
             return redirect(url_for("topics"))
-        return render_template("topics.html", topics=g.db.execute("SELECT * FROM topic ORDER BY name,id").fetchall())
+        return render_template(
+            "topics.html",
+            topics=g.db.execute("SELECT * FROM topic ORDER BY name,id").fetchall(),
+        )
 
     @app.post("/admin/role")
     @authenticated
     def role():
-        if request.form["role"] not in ("ADMIN","MEMBER"):
+        if request.form["role"] not in ("ADMIN", "MEMBER"):
             abort(400)
-        set_admin(g.db,g.actor,request.form.get("user",type=int),request.form["role"]=="ADMIN")
+        set_admin(
+            g.db,
+            g.actor,
+            request.form.get("user", type=int),
+            request.form["role"] == "ADMIN",
+        )
         return redirect(url_for("library"))
 
     @app.after_request
