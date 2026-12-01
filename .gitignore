@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+00_START_CODEX.md
+01_PRODUCT_REQUIREMENTS.md
+02_ENVIRONMENT_AND_DEPLOYMENT.md
+03_TECHNICAL_GATES_AND_ACCEPTANCE.md
+__pycache__/
+private/
+*.session
+*.patch
