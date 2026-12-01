@@ -44,6 +44,8 @@ docker compose -p archive-restore up -d --wait db
 docker compose -p archive-restore run --rm --no-deps --entrypoint sh backup /ops/restore.sh BACKUP_DIRECTORY_NAME
 ```
 
+첨부를 풀거나 DB를 복원하는 중 실패하면 원인을 해결한 뒤 같은 프로젝트와 백업으로 마지막 명령을 다시 실행한다. 복원 중에는 웹 서비스를 시작하지 않는다. 다른 백업을 복원하려면 새 격리 프로젝트를 사용한다.
+
 복원 DB는 웹 기동을 차단한다. 원본 삭제, 동의 철회, 변경된 참여 권한을 최신 자료와 대조할 절차는 운영 전 확정해야 한다. 백업 보관 기한과 자동 폐기는 아직 설정하지 않았다.
 
 ## 테스트
