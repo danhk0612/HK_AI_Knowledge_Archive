@@ -165,7 +165,13 @@ def register(app):
         days = [
             (day, list(items)) for day, items in groupby(rows, key=lambda r: r["day"])
         ]
-        return render_template("timeline.html", days=days)
+        return render_template(
+            "timeline.html",
+            days=days,
+            discussions=g.db.execute(
+                "SELECT d.day,t.name,d.summary,ARRAY(SELECT id FROM discussion_source WHERE discussion=d.id ORDER BY id) sources FROM discussion d JOIN topic t ON t.id=d.topic ORDER BY d.day DESC LIMIT 100"
+            ).fetchall(),
+        )
 
     @app.get("/library")
     @authenticated

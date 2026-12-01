@@ -1,2 +1,2 @@
-{% extends "base.html" %}{% block content %}<h1>날짜별 정리</h1>
+{% extends "base.html" %}{% block content %}<h1>날짜별 정리</h1>{% for d in discussions %}<section><h2>{{d.day}} · {{d.name}}</h2><p>{{d.summary}}</p>{% for mid in d.sources %}<a href="/source/{{mid}}">#{{mid}}</a> {% endfor %}</section>{% endfor %}
 {% for day,items in days %}<section><h2>{{day}}</h2>{% for label,group in items|groupby('topic') %}<h3>{{label}}</h3>{% for r in group %}<article><a href="/source/{{r.id}}">{{r.summary or r.body or r.kind}}</a> <small>{{r.sent_at}}</small></article>{% endfor %}{% endfor %}</section>{% else %}<p>수집된 자료가 없습니다.</p>{% endfor %}{% endblock %}

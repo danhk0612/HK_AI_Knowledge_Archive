@@ -5,6 +5,7 @@ from datetime import datetime
 
 from archive.ai import Unavailable, call, embed
 from archive.db import connect
+from archive.discussion import summarize_group
 from archive.media import searchable_text
 
 
@@ -76,6 +77,10 @@ def process_one(db, invoke=call):
             (proposed.strip()[:160], row["chat"], row["id"]),
         ).fetchone()["id"]
     db.execute(
+        "DELETE FROM discussion WHERE topic=%s AND day=%s::timestamptz::date",
+        (topic, row["sent_at"]),
+    )
+    db.execute(
         """INSERT INTO classification(chat,id,topic,summary,embedding,model)
         VALUES (%s,%s,%s,%s,%s::vector,%s) ON CONFLICT(chat,id) DO UPDATE SET
         topic=CASE WHEN classification.manual THEN classification.topic ELSE excluded.topic END,
@@ -95,7 +100,7 @@ if __name__ == "__main__":
         if datetime.now().hour == int(os.getenv("DAILY_HOUR", "2")):
             try:
                 with connect() as db:
-                    if process_one(db):
+                    if process_one(db) or summarize_group(db):
                         continue
             except (Unavailable, ValueError, KeyError):
                 print("일일 분석이 보류되었습니다.", flush=True)

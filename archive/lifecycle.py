@@ -42,6 +42,10 @@ def apply(
     if old and (old["deleted"] or (not deleted and old["version"] >= version)):
         return False
     db.execute(
+        "DELETE FROM discussion WHERE id IN (SELECT discussion FROM discussion_source WHERE chat=%s AND id=%s)",
+        key,
+    )
+    db.execute(
         "DELETE FROM chat_entry WHERE id IN (SELECT entry FROM citation WHERE chat=%s AND id=%s)",
         key,
     )

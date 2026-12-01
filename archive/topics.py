@@ -4,6 +4,8 @@ from flask import abort
 def change_topic(db, form):
     action = form["action"]
     db.execute("SELECT pg_advisory_xact_lock(897663)")
+    if action in ("merge", "move", "split"):
+        db.execute("DELETE FROM discussion")
     if action in ("create", "split"):
         label = form["name"].strip()
         if not label:

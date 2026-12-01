@@ -14,3 +14,37 @@ curl -f http://127.0.0.1:18473/health
 웹 포트와 바인딩은 WEB_PORT와 WEB_BIND로 지정한다. DB는 Compose 내부에서만 접근한다. 프로젝트명을 유지해야 재시작·업데이트에서 같은 database, files 볼륨을 사용한다. 업데이트 전 서비스 쓰기를 멈추고 DB 논리 덤프와 파일 볼륨을 함께 백업한다. 새 커밋에서 위 설치 명령을 반복한다. 웹이 시작할 때 미적용 마이그레이션을 트랜잭션으로 실행한다. 스키마가 호환되지 않는 롤백은 별도 프로젝트에 이전 코드와 백업을 함께 복원하고 철회·삭제 목록을 확인한 뒤 전환한다.
 
 운영 데이터 사용 전 제한은 ARCHITECTURE.md, 검증 상태는 CURRENT_STATE.md와 TASKS.md에서 확인한다.
+
+## 구성과 연결
+
+기본 컨테이너는 web, db, maintenance, backup이다. maintenance가 만료 정리와 미참조 파일 정리를 수행한다. analysis 프로필은 선택 사항이다. 웹에서 날짜별 정리, 검색, 주제 편집, 원본 다운로드, 개인·공유 대화방과 관리자 화면을 제공한다. 로그인 전에는 설치 상태만 표시한다.
+
+Telegram 연결 실험은 보류되어 있다. OIDC 코드는 OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI를 모두 설정해야 켜진다. 운영 전에 BotFather에 HTTPS callback URL을 등록하고 실제 발언자 ID 대응, 삭제 신호, 동의 정책을 시험해야 한다. 테스트용 로그인 우회 계정은 배포하지 않는다.
+
+OpenRouter도 기본 비활성이다. 운영 승인 후에만 관리 화면에서 역할별 모델·허용 Provider·월간 한도·호출 예약액을 설정하고 키와 ENABLE_OPENROUTER를 설정한다. 분석 워커는 docker compose --profile analysis up -d --build로 실행한다. DAILY_HOUR 기본값은 02시, TZ 미설정 시 UTC다. 미확정 호출 결과는 예약 상태를 유지한다. 모델이나 Provider로 자동 재시도하지 않는다. 웹에 붙여넣은 대화는 원본 색인으로 보내지 않는다.
+
+## 백업과 격리 복원
+
+매일 BACKUP_HOUR(기본 03시) 이후 첫 확인에서 백업한다. 기본 저장소는 전용 backups 볼륨이다. BACKUP_VOLUME에 암호화된 절대 경로를 설정할 수 있다. 관리자 화면 또는 다음 명령으로 별도의 백업을 만들 수 있다.
+
+```sh
+docker compose exec -T backup sh /ops/backup.sh
+```
+
+백업은 DB 덤프, DB에서 참조하는 첨부 tar와 SHA256SUMS를 같은 디렉터리에 기록한다. 복원에는 신뢰하는 운영자 백업을 사용한다. 아래 명령은 신규 프로젝트 이름과 빈 DB·파일 볼륨을 전제로 한다. BACKUP_VOLUME에는 선택한 백업 디렉터리의 상위 절대 경로를 지정한다. 기존 서비스가 실행 중인 프로젝트에서는 복원하지 않는다.
+
+```sh
+export BACKUP_VOLUME=/absolute/path/to/backups
+docker compose -p archive-restore up -d --wait db
+docker compose -p archive-restore run --rm --no-deps --entrypoint sh backup /ops/restore.sh BACKUP_DIRECTORY_NAME
+```
+
+복원 DB는 웹 기동을 차단한다. 원본 삭제, 동의 철회, 변경된 참여 권한을 최신 자료와 대조할 절차는 운영 전 확정해야 한다. 백업 보관 기한과 자동 폐기는 아직 설정하지 않았다.
+
+## 테스트
+
+운영과 다른 빈 디렉터리·프로젝트명·포트를 사용한다. README의 설치 절차 후 아래 명령으로 실제 PostgreSQL과 합성 입력을 사용한 테스트를 실행한다.
+
+```sh
+docker compose exec -T web python -m unittest discover -s tests -v
+```
