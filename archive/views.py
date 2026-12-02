@@ -21,7 +21,7 @@ from flask import (
 )
 
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
-from archive.ai import Unavailable, answer
+from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, refresh_analysis, request_backlog
 from archive.db import connect
 from archive.credentials import unseal
 from archive.setup import digest, telegram
@@ -252,6 +252,26 @@ def register(app):
             abort(403)
         if request.method == "POST":
             form = request.form
+            if form.get("action") in ("backlog_options","backlog_run"):
+                control = g.db.execute("SELECT * FROM analysis_control FOR UPDATE").fetchone()
+                if form["action"] == "backlog_options":
+                    g.db.execute("UPDATE analysis_control SET auto_resume=%s",(form.get("auto_resume")=="on",))
+                elif control["ready"]:
+                    request_backlog(g.db)
+                else:
+                    abort(400,"요약과 임베딩 연결을 먼저 설정하세요.")
+                return redirect(url_for("admin"))
+            if form.get("action") == "ai_gateway":
+                gateway = form.get("gateway")
+                if gateway not in GATEWAYS:
+                    abort(400)
+                try:
+                    configure_gateway(g.db, gateway, form.get("enabled") == "on",
+                                      form.get("key_action"), form.get("key", "").strip())
+                    refresh_analysis(g.db)
+                except ValueError as error:
+                    abort(400, str(error))
+                return redirect(url_for("admin"))
             if form.get("action") in ("service_invite", "revoke_invite"):
                 if g.personal:
                     abort(403)
@@ -331,9 +351,15 @@ def register(app):
                     gateway,
                 ),
             )
+            refresh_analysis(g.db)
             return redirect(url_for("admin"))
         return render_template(
             "admin.html",
+            analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
+            backlog=g.db.execute("""SELECT count(*) FILTER (WHERE analysis_queue='held') AS held,
+                       count(*) FILTER (WHERE analysis_queue='requested') AS requested FROM pending_analysis""").fetchone(),
+            gateways=[{"name":state["gateway"], "enabled":state["enabled"], "has_key":has_key(state),
+                       "source":state["key_source"]} for state in (gateway_settings(g.db,n) for n in GATEWAYS)],
             service_link=session.pop("service_link", None),
             transfer_result=session.pop("transfer_result", None),
             policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
@@ -454,7 +480,9 @@ def register(app):
                     abort(400)
                 # Only user-authored entries in this room can be used as context.
                 history = g.db.execute(
-                    "SELECT body FROM chat_entry WHERE room=%s AND NOT generated ORDER BY id DESC LIMIT 6",
+                    """SELECT e.body FROM chat_entry e JOIN service_consent c ON c.author=e.author
+                       JOIN connection USING(chat) WHERE room=%s AND NOT generated AND c.terms_version=1
+                       AND e.created_at>=c.accepted_at ORDER BY e.id DESC LIMIT 6""",
                     (rid,),
                 ).fetchall()
                 try:

@@ -15,8 +15,9 @@ class Discussion(test_archive.ArchiveFixture, unittest.TestCase):
         tid = self.db.execute(
             "INSERT INTO topic(name) VALUES('주제') RETURNING id"
         ).fetchone()["id"]
+        self.db.execute("INSERT INTO service_consent VALUES(-7,71,1,'2026-11-01')")
         for mid in (1, 2):
-            apply(self.db, -7, mid, 1, body="합성", sent_at="2026-12-01 08:00Z")
+            apply(self.db, -7, mid, 1, author=71, body="합성", sent_at="2026-12-01 08:00Z")
             self.db.execute(
                 "INSERT INTO classification(chat,id,topic,summary) VALUES(-7,%s,%s,'근거')",
                 (mid, tid),

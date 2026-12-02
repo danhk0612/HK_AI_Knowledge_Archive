@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from archive.ai import refresh_analysis
 from archive.db import connect
 from archive.lifecycle import reconcile
 
@@ -20,6 +21,7 @@ def migrate():
             ).fetchone():
                 db.execute(path.read_text(encoding="utf-8"))
                 db.execute("INSERT INTO migrations VALUES (%s)", (path.name,))
+        refresh_analysis(db)
         reconcile(db)
 
 

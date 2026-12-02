@@ -10,14 +10,14 @@ def summarize_group(db, invoke=call):
     ).fetchone()["acquired"]:
         return False
     group = db.execute("""SELECT groups.day,groups.topic FROM (
-          SELECT m.sent_at::date AS day,c.topic FROM classification c JOIN message m USING(chat,id)
+          SELECT m.sent_at::date AS day,c.topic FROM classification c JOIN ai_source m USING(chat,id)
           WHERE c.topic IS NOT NULL AND m.sent_at IS NOT NULL AND NOT deleted AND c.summary IS NOT NULL
           GROUP BY m.sent_at::date,c.topic HAVING count(*)>=2
         ) groups LEFT JOIN discussion d USING(day,topic) WHERE d.id IS NULL
         ORDER BY groups.day,groups.topic LIMIT 1""").fetchone()
     if not group:
         return False
-    query = """SELECT m.chat,m.id,m.version,c.summary FROM message m JOIN classification c USING(chat,id)
+    query = """SELECT m.chat,m.id,m.version,c.summary FROM ai_source m JOIN classification c USING(chat,id)
         WHERE NOT deleted AND m.sent_at::date=%s AND c.topic=%s AND c.summary IS NOT NULL ORDER BY m.sent_at,m.id"""
     args = (group["day"], group["topic"])
     rows = db.execute(query, args).fetchall()

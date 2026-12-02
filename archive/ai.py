@@ -4,11 +4,62 @@ from decimal import Decimal
 
 import requests
 
+from archive.credentials import seal, unseal
 from archive.db import connect
 
 
 class Unavailable(Exception):
     pass
+
+
+GATEWAYS = ("openai", "openrouter")
+
+
+def gateway_settings(db, gateway):
+    row = db.execute("SELECT * FROM ai_gateway WHERE gateway=%s",(gateway,)).fetchone()
+    return row or {"gateway":gateway, "enabled":os.getenv(f"ENABLE_{gateway.upper()}") == "1",
+                   "key_source":"environment", "secret":None}
+
+
+def has_key(settings):
+    return (settings["key_source"] == "web" or
+            (settings["key_source"] == "environment" and bool(os.getenv(f"{settings['gateway'].upper()}_API_KEY"))))
+
+
+def configure_gateway(db, gateway, enabled, action, key):
+    db.execute("SELECT pg_advisory_xact_lock(897665)")
+    settings = gateway_settings(db, gateway)
+    if action == "replace":
+        if not key or len(key)>8192 or not key.isascii() or not key.isprintable() or " " in key:
+            raise ValueError("공백 없는 API 키를 입력하세요.")
+        settings.update(key_source="web",secret=seal({"key":key}))
+    elif action in ("none","environment"):
+        settings.update(key_source=action,secret=None)
+    elif action != "keep" or key:
+        raise ValueError("새 키를 입력하려면 키 교체를 선택하세요.")
+    if enabled and not has_key(settings):
+        raise ValueError("연결을 사용하려면 API 키를 먼저 설정하세요.")
+    db.execute("""INSERT INTO ai_gateway(gateway,enabled,key_source,secret) VALUES(%s,%s,%s,%s)
+        ON CONFLICT(gateway) DO UPDATE SET enabled=excluded.enabled,key_source=excluded.key_source,
+        secret=excluded.secret""",(gateway,enabled,settings["key_source"],settings["secret"]))
+
+
+def refresh_analysis(db):
+    control = db.execute("SELECT * FROM analysis_control FOR UPDATE").fetchone()
+    policies = db.execute("""SELECT role,gateway FROM ai_policy
+                             WHERE role IN ('embedding','summary')""").fetchall()
+    settings = [gateway_settings(db,p["gateway"]) for p in policies]
+    ready = len(settings)==2 and all(s["enabled"] and has_key(s) for s in settings)
+    if ready != control["ready"]:
+        db.execute("UPDATE analysis_control SET ready=%s",(ready,))
+        if ready and control["auto_resume"]:
+            request_backlog(db)
+
+
+def request_backlog(db):
+    return db.execute("""UPDATE message m SET analysis_queue='requested'
+                         FROM pending_analysis p WHERE (m.chat,m.id,m.version)=(p.chat,p.id,p.version)
+                         AND m.analysis_queue='held'""").rowcount
 
 
 def reserve(db, role):
@@ -40,11 +91,17 @@ def reserve(db, role):
 
 def call(role, payload):
     with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(897665)")
+        selected = db.execute("SELECT gateway FROM ai_policy WHERE role=%s",(role,)).fetchone()
+        if not selected:
+            raise Unavailable("AI가 연결되지 않았습니다. 관리자가 역할별 모델과 예산을 설정해야 합니다.")
+        gateway = selected["gateway"]
+        settings = gateway_settings(db, gateway)
+        if not settings["enabled"] or not has_key(settings):
+            raise Unavailable("선택한 AI 연결이 꺼져 있거나 API 키가 없습니다.")
+        key = (unseal(settings["secret"])["key"] if settings["key_source"] == "web"
+               else os.environ[f"{gateway.upper()}_API_KEY"])
         policy, entry = reserve(db, role)
-        gateway = policy["gateway"]
-        key = os.getenv(f"{gateway.upper()}_API_KEY")
-        if not key or os.getenv(f"ENABLE_{gateway.upper()}") != "1":
-            raise Unavailable("선택한 AI 연결이 꺼져 있습니다.")
     endpoint = "embeddings" if role == "embedding" else "chat/completions"
     data = {**payload, "model": policy["model"]}
     if gateway == "openai":
@@ -115,7 +172,7 @@ def embed(text, invoke=call):
 def answer(db, question, invoke=call, *, role="web_chat", history=(), source_versions=None):
     model, vector = embed(question, invoke)
     rows = db.execute(
-        """SELECT m.id,concat_ws(E'\\n',m.body,c.summary) body,m.version FROM message m LEFT JOIN classification c USING(chat,id)
+        """SELECT m.id,concat_ws(E'\\n',m.body,c.summary) body,m.version FROM ai_source m LEFT JOIN classification c USING(chat,id)
         WHERE NOT deleted AND (%s::text[] IS NULL OR concat(m.id,'/',m.version)=ANY(%s::text[]))
         AND (m.body<>'' OR c.summary IS NOT NULL) AND (strpos(lower(concat_ws(' ',m.body,c.summary)),lower(%s))>0 OR
         (c.model=%s AND vector_dims(c.embedding)=vector_dims(%s::vector) AND
@@ -155,7 +212,7 @@ def answer(db, question, invoke=call, *, role="web_chat", history=(), source_ver
     db.execute("SELECT pg_advisory_xact_lock(897663)")
     for row in rows:
         if not db.execute(
-            "SELECT 1 FROM message WHERE id=%s AND version=%s AND NOT deleted",
+            "SELECT 1 FROM ai_source WHERE id=%s AND version=%s AND NOT deleted",
             (row["id"], row["version"]),
         ).fetchone():
             return "답변 생성 중 원본이 변경되었습니다. 다시 질문해 주세요.", []

@@ -15,6 +15,8 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
         self.db.execute("INSERT INTO collection_consent VALUES(-7,2,1)")
         self.db.execute("""INSERT INTO message(chat,id,version,author,kind,body,deleted) VALUES
             (-7,2,1,2,'text','자료 허용',false),(-7,3,2,2,'text','자료 수정',false)""")
+        self.db.execute("INSERT INTO service_consent VALUES(-7,2,1,to_timestamp(0))")
+        self.db.execute("UPDATE message SET sent_at=to_timestamp(1)")
         schema = sql.Identifier(self.db.execute("SELECT current_schema() AS name").fetchone()["name"])
         self.db.commit()
         def cleanup():

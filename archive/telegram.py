@@ -47,7 +47,7 @@ def dispatch(db, payload, chat, username, authors, sources, post, invoke=call):
     source_chat, mid, version = map(int, payload.split("/"))
     if source_chat != chat or not sources:
         return
-    query = """SELECT m.author,m.body FROM message m JOIN connection USING(chat)
+    query = """SELECT m.author,m.body FROM ai_source m JOIN connection USING(chat)
                JOIN collection_consent c USING(chat,author)
                WHERE m.chat=%s AND m.id=%s AND m.version=%s AND NOT m.deleted AND m.id>c.command_id"""
     key = (chat, mid, version)

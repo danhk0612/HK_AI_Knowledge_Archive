@@ -1,11 +1,14 @@
 import os
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import patch
 
 from test_archive import ArchiveFixture
 
-from archive.ai import Unavailable, call
+from archive.ai import Unavailable, call, configure_gateway, refresh_analysis, request_backlog
+from archive.daily import process_one
+from archive.lifecycle import apply
+from archive.web import app
 
 
 class Gateways(ArchiveFixture, unittest.TestCase):
@@ -35,6 +38,69 @@ class Gateways(ArchiveFixture, unittest.TestCase):
             )
         )
         self.post = self.enterContext(patch("archive.ai.requests.post"))
+
+    def test_web_key_lifecycle(self):
+        self.db.execute("INSERT INTO member VALUES(71,true),(72,false)")
+        owner, guest = app.test_client(), app.test_client()
+        for client, uid in ((owner,71),(guest,72)):
+            with client.session_transaction() as session:
+                session.update(uid=uid,csrf="fixture")
+        form = {"csrf":"fixture","action":"ai_gateway","gateway":"openai","enabled":"on",
+                "key_action":"replace","key":"mock-web-secret"}
+        with (patch("archive.views.connect",lambda: nullcontext(self.db)),
+              patch("archive.views.require_current_member"),
+              patch.dict(os.environ,ARCHIVE_SETTINGS_KEY="a1"*32)):
+            self.assertEqual(guest.post("/admin",data=form).status_code,403)
+            self.assertEqual(owner.post("/admin",data=form).status_code,302)
+            page = owner.get("/admin")
+            self.assertEqual(page.status_code,200)
+            self.assertNotIn(form["key"],page.get_data(as_text=True))
+            self.assertNotIn(form["key"].encode(), self.db.execute("SELECT secret FROM ai_gateway").fetchone()["secret"])
+            self.post.assert_not_called()
+            self.post.return_value.json.return_value = {"choices":[{"message":{"content":"ok"}}]}
+            call("summary",{})
+            self.assertEqual(self.post.call_args.kwargs["headers"]["Authorization"],"Bearer mock-web-secret")
+            self.assertEqual(owner.post("/admin",data=dict(form,key_action="keep",enabled="",key="")).status_code,302)
+            with self.assertRaises(Unavailable):
+                call("summary",{})
+            self.assertEqual(owner.post("/admin",data=dict(form,key_action="none",enabled="",key="")).status_code,302)
+            self.assertIsNone(self.db.execute("SELECT secret FROM ai_gateway").fetchone()["secret"])
+            self.assertEqual(self.post.call_count,1)
+
+    def test_backlog_manual_and_automatic_resume(self):
+        db = self.db
+        db.execute("INSERT INTO service_consent VALUES(-7,71,1,'2026-10-01')")
+        def event(mid, version=1):
+            apply(db,-7,mid,version,author=71,sent_at="2026-11-01",body="합성")
+        def queues():
+            return {r["id"]:r["analysis_queue"] for r in db.execute("SELECT id,analysis_queue FROM pending_analysis")}
+        def switch(enabled):
+            configure_gateway(db,"openai",enabled,"environment","")
+            refresh_analysis(db)
+        def invoke(role, payload):
+            if role=="embedding":
+                return "mock", {"data":[{"embedding":[0.1,0.2]}]}
+            return "mock", {"choices":[{"message":{"content":'{"summary":"합성","topic":null}'}}]}
+        event(1)
+        switch(True)
+        event(2)
+        self.assertEqual(queues(),{1:"held",2:"daily"})
+        self.assertTrue(process_one(db,invoke))
+        self.assertFalse(process_one(db,invoke))
+        self.assertEqual(request_backlog(db),1)
+        self.assertEqual(request_backlog(db),0)
+        self.assertTrue(process_one(db,invoke,queue="requested"))
+        self.assertFalse(process_one(db,invoke,queue="requested"))
+        switch(False)
+        event(1,2)
+        event(3)
+        apply(db,-7,3,2,deleted=True)
+        db.execute("UPDATE analysis_control SET auto_resume=true")
+        switch(True)
+        self.assertEqual(queues(),{1:"requested"})
+        self.assertTrue(process_one(db,invoke,queue="requested"))
+        self.assertEqual(db.execute("SELECT version FROM daily_result WHERE id=1").fetchone()["version"],2)
+        self.assertEqual(queues(),{})
 
     def test_direct_chat_and_embedding(self):
         self.post.return_value.json.return_value = {

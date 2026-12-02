@@ -9,27 +9,30 @@ from archive.discussion import summarize_group
 from archive.media import searchable_text
 
 
-def process_one(db, invoke=call):
+def process_one(db, invoke=call, *, queue="daily"):
     if not db.execute(
         "SELECT pg_try_advisory_xact_lock(%s) AS acquired", (ANALYSIS_LOCK,)
     ).fetchone()["acquired"]:
         return False
-    row = db.execute("""SELECT m.* FROM message m LEFT JOIN daily_result d USING(chat,id)
-        WHERE NOT deleted AND (body<>'' OR file_status='ready') AND d.version IS DISTINCT FROM m.version
-        ORDER BY sent_at,id LIMIT 1""").fetchone()
+    row = db.execute("""SELECT * FROM pending_analysis WHERE analysis_queue=%s
+                        ORDER BY sent_at,id LIMIT 1""",(queue,)).fetchone()
     if not row:
         return False
     text = searchable_text(db, row, invoke)
     if not text:
-        db.execute(
-            "INSERT INTO daily_result VALUES(%s,%s,%s) ON CONFLICT(chat,id) DO UPDATE SET version=excluded.version",
-            (row["chat"], row["id"], row["version"]),
-        )
+        db.execute("SELECT pg_advisory_xact_lock(897663)")
+        db.execute("""INSERT INTO daily_result SELECT chat,id,version FROM ai_source
+            WHERE chat=%s AND id=%s AND version=%s ON CONFLICT(chat,id)
+            DO UPDATE SET version=excluded.version""",(row["chat"],row["id"],row["version"]))
+        db.execute("UPDATE message SET analysis_queue='daily' WHERE chat=%s AND id=%s AND version=%s",
+                   (row["chat"],row["id"],row["version"]))
         return True
     model, vector = embed(text, invoke)
     candidates = db.execute(
         """SELECT DISTINCT ON (t.id) t.id,t.name FROM topic t
-        JOIN classification c ON c.topic=t.id WHERE c.model=%s AND
+        JOIN classification c ON c.topic=t.id JOIN ai_source m ON (m.chat,m.id)=(c.chat,c.id)
+        WHERE (t.source_id IS NULL OR EXISTS(SELECT 1 FROM ai_source s WHERE (s.chat,s.id)=(t.source_chat,t.source_id)))
+        AND c.model=%s AND
         CASE WHEN vector_dims(c.embedding)=vector_dims(%s::vector) THEN c.embedding <=> %s::vector END < 0.3
         ORDER BY t.id LIMIT 12""",
         (model, vector, vector),
@@ -92,16 +95,21 @@ def process_one(db, invoke=call):
         DO UPDATE SET version=excluded.version""",
         (row["chat"], row["id"], row["version"]),
     )
+    db.execute("UPDATE message SET analysis_queue='daily' WHERE chat=%s AND id=%s AND version=%s",
+               (row["chat"],row["id"],row["version"]))
     return True
 
 
 if __name__ == "__main__":
     while True:
-        if datetime.now().hour == int(os.getenv("DAILY_HOUR", "2")):
-            try:
-                with connect() as db:
-                    if process_one(db) or summarize_group(db):
+        try:
+            with connect() as db:
+                if db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]:
+                    if process_one(db, queue="requested"):
                         continue
-            except (Unavailable, ValueError, KeyError):
-                print("일일 분석이 보류되었습니다.", flush=True)
+                    if datetime.now().hour == int(os.getenv("DAILY_HOUR", "2")):
+                        if process_one(db) or summarize_group(db):
+                            continue
+        except (Unavailable, ValueError, KeyError):
+            print("AI 자료 처리가 보류되었습니다.", flush=True)
         time.sleep(60)

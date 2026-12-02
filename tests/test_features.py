@@ -202,7 +202,11 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT body FROM message WHERE NOT deleted").fetchone()["body"], "남겨둘 원문")
 
     def test_ai(self):
-        self.event(1, body="합성 문서")
+        self.db.execute("INSERT INTO service_consent VALUES(-7,71,1,'2026-11-01')")
+        self.db.execute("UPDATE analysis_control SET ready=true")
+        apply(self.db,-7,2,1,author=71,sent_at="2026-10-30",body="동의 전 문서")
+        apply(self.db,-7,3,1,author=72,sent_at="2026-11-02",body="미동의 문서")
+        self.event(1, author=71, sent_at="2026-11-02", body="합성 문서")
         with self.assertRaises(Unavailable):
             reserve(self.db, "embedding")
         self.db.execute("INSERT INTO ai_limit VALUES(true,1)")
