@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · 지식 아카이브{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+{% if detail %}<p>{{ detail }}</p>{% endif %}
+{% if code == 401 %}<p><a class="button" href="{{ url_for('login') }}">Telegram 로그인</a></p>
+{% else %}<p><a href="{{ url_for('index') }}">아카이브로 돌아가기</a></p>{% endif %}
+{% endblock %}

@@ -2,7 +2,7 @@
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>지식 아카이브</title><link rel="stylesheet" href="{{ url_for('static',filename='archive.css') }}"></head>
 <body><main class="login paper"><h1>지식 아카이브</h1>
-{% if oidc %}<p>연결된 Telegram 그룹에서 작성한 자료를 찾아보고 원문을 확인하세요.</p>
+{% if oidc %}<p>연결된 Telegram 대화에서 작성한 자료를 찾아보고 원문을 확인하세요.</p>
 <p><a class="button" href="/login">Telegram 로그인</a></p>
 <p><a href="{{ url_for('login', purpose='withdraw') }}">Telegram 본인 확인 후 수집 동의 철회</a></p>
 {% else %}<p>Telegram 로그인 설정이 필요합니다.</p>{% endif %}

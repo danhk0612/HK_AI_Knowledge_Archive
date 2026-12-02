@@ -21,7 +21,10 @@ def change_topic(db, form):
             abort(404)
     db.execute("UPDATE topic SET source_chat=NULL,source_id=NULL WHERE id=%s", (dest,))
     if action == "rename":
-        db.execute("UPDATE topic SET name=%s WHERE id=%s", (form["name"], dest))
+        name = form["name"].strip()
+        if not name:
+            abort(400,"주제 이름을 입력하세요.")
+        db.execute("UPDATE topic SET name=%s WHERE id=%s", (name, dest))
     elif action == "tags":
         db.execute(
             "UPDATE topic SET tags=%s WHERE id=%s",
@@ -40,7 +43,7 @@ def change_topic(db, form):
         )
         db.execute("DELETE FROM topic WHERE id=%s", (source,))
     elif action in ("split", "move"):
-        ids = [int(x) for x in form["messages"].split(",") if x.strip().isdigit()]
+        ids = [int(x) for value in form.getlist("messages") for x in value.split(",") if x.strip().isdigit()]
         if not ids:
             abort(400)
         rows = db.execute(

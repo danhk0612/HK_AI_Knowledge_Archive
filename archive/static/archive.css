@@ -67,3 +67,6 @@ textarea { resize:vertical }
 .consent-notice { max-width:800px }
 .danger { color:white; background:var(--danger); border-color:var(--danger) }
 @media(max-width:767px) { .form-grid {grid-template-columns:minmax(0,1fr)} th,td {padding:8px} }
+
+.selectable { grid-template-columns:auto minmax(0,1fr) minmax(85px,.3fr) 10em }
+@media(max-width:767px) { .selectable { display:grid; grid-template-columns:auto minmax(0,1fr) } .selectable .meta,.selectable time { grid-column:2 } }

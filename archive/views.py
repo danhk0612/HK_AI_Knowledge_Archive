@@ -1,7 +1,7 @@
 import hashlib
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 import secrets
 from functools import lru_cache, wraps
@@ -68,6 +68,13 @@ def register(app):
         if name:
             db.execute("""INSERT INTO member_profile VALUES (%s,%s) ON CONFLICT(id)
                           DO UPDATE SET name=excluded.name""", (actor, name))
+
+    @app.post("/logout")
+    def logout():
+        if not secrets.compare_digest(session.get("csrf","!"),request.form.get("csrf","")):
+            abort(403)
+        session.clear()
+        return redirect(url_for("index"))
 
     @app.get("/login")
     def login():
@@ -364,7 +371,7 @@ def register(app):
             transfer_result=session.pop("transfer_result", None),
             policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
             total=g.db.execute("SELECT monthly_usd FROM ai_limit").fetchone(),
-            users=g.db.execute("SELECT * FROM member ORDER BY id").fetchall(),
+            users=g.db.execute("SELECT m.id,m.admin,p.name FROM member m LEFT JOIN member_profile p USING(id) ORDER BY p.name,m.id").fetchall(),
             usage=g.db.execute(
                 """SELECT period,role,gateway,model,sum(amount) amount,settled,sum(total_tokens) tokens
                    FROM ai_usage GROUP BY period,role,gateway,model,settled
@@ -397,6 +404,11 @@ def register(app):
     @authenticated
     def library():
         page = listing_page()
+        if request.args.get("date"):
+            try:
+                date.fromisoformat(request.args["date"])
+            except ValueError:
+                abort(400,"검색 날짜를 확인하세요.")
         filters = {k: request.args[k] for k in ("q", "kind", "topic", "date", "tag") if request.args.get(k)}
         rows = g.db.execute(
             """SELECT m.*, t.name topic, f.filenames FROM message m
@@ -425,14 +437,19 @@ def register(app):
             ORDER BY id""",
             (g.actor, g.actor),
         ).fetchall()
-        return render_template("library.html", rows=rows[:100], rooms=rooms,
+        topics = g.db.execute("SELECT id,name,tags FROM topic ORDER BY name,id").fetchall()
+        kinds = g.db.execute("SELECT DISTINCT kind FROM message WHERE NOT deleted AND kind IS NOT NULL ORDER BY kind").fetchall()
+        return render_template("library.html", rows=rows[:100], rooms=rooms, topics=topics, kinds=kinds,
+                               tags=sorted({tag for topic in topics for tag in topic["tags"]}),
                                page=page, more=len(rows) > 100, filters=filters)
 
     @app.get("/source/<int:mid>")
     @authenticated
     def source(mid):
         row = g.db.execute(
-            "SELECT * FROM message WHERE id=%s AND NOT deleted", (mid,)
+            """SELECT m.*,p.name author_name,t.name topic,t.tags,c.summary FROM message m
+               LEFT JOIN member_profile p ON p.id=m.author LEFT JOIN classification c ON (m.chat,m.id)=(c.chat,c.id)
+               LEFT JOIN topic t ON t.id=c.topic WHERE m.id=%s AND NOT m.deleted""", (mid,)
         ).fetchone()
         if not row:
             abort(404)
@@ -492,7 +509,8 @@ def register(app):
                         history=[r["body"][:500] for r in reversed(history)],
                     )
                 except Unavailable as error:
-                    abort(503, description=str(error))
+                    return render_template("room.html", item=item, entries=room_entries(rid),
+                                           members=room_members(item,rid), error=str(error), draft=question), 503
                 g.db.execute("SELECT pg_advisory_xact_lock(897663)")
                 room_access(g.db, rid, g.actor)
                 g.db.execute(
@@ -541,18 +559,21 @@ def register(app):
             else:
                 abort(400)
             return redirect(url_for("room", rid=rid))
-        entries = g.db.execute(
-            "SELECT e.author,e.body,e.generated,ARRAY(SELECT c.id FROM citation c WHERE c.entry=e.id) sources FROM chat_entry e WHERE room=%s ORDER BY id",
-            (rid,),
-        ).fetchall()
-        members = []
-        if item["shared"] and item["owner"] == g.actor and not g.personal:
-            members = g.db.execute("""SELECT m.id,p.name, i.member IS NOT NULL AS joined
-                FROM member m LEFT JOIN member_profile p USING(id)
-                LEFT JOIN invitation i ON i.member=m.id AND i.room=%s
-                WHERE m.id<>%s AND NOT EXISTS (SELECT 1 FROM withdrawn_author JOIN connection USING(chat)
-                WHERE author=m.id) ORDER BY p.name,m.id""",(rid,g.actor)).fetchall()
-        return render_template("room.html", item=item, entries=entries, members=members)
+        return render_template("room.html",item=item,entries=room_entries(rid),members=room_members(item,rid))
+
+    def room_entries(rid):
+        return g.db.execute("""SELECT e.author,p.name author_name,e.body,e.generated,
+            ARRAY(SELECT c.id FROM citation c WHERE c.entry=e.id) sources FROM chat_entry e
+            LEFT JOIN member_profile p ON p.id=e.author WHERE room=%s ORDER BY e.id""",(rid,)).fetchall()
+
+    def room_members(item,rid):
+        if not item["shared"] or item["owner"] != g.actor or g.personal:
+            return []
+        return g.db.execute("""SELECT m.id,p.name, i.member IS NOT NULL AS joined
+            FROM member m LEFT JOIN member_profile p USING(id)
+            LEFT JOIN invitation i ON i.member=m.id AND i.room=%s
+            WHERE m.id<>%s AND NOT EXISTS (SELECT 1 FROM withdrawn_author JOIN connection USING(chat)
+            WHERE author=m.id) ORDER BY p.name,m.id""",(rid,g.actor)).fetchall()
 
     @app.route("/topics", methods=["GET", "POST"])
     @authenticated
@@ -576,7 +597,7 @@ def register(app):
             request.form.get("user", type=int),
             request.form["role"] == "ADMIN",
         )
-        return redirect(url_for("library"))
+        return redirect(url_for("admin" if g.actor != request.form.get("user",type=int) or request.form["role"] == "ADMIN" else "library"))
 
     @app.after_request
     def prevent_cache(response):

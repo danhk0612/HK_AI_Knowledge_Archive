@@ -15,6 +15,22 @@ app.config.update(
 )
 
 
+@app.errorhandler(400)
+@app.errorhandler(401)
+@app.errorhandler(403)
+@app.errorhandler(404)
+@app.errorhandler(409)
+@app.errorhandler(503)
+def web_error(error):
+    titles = {400:"입력 내용을 확인하세요",401:"로그인이 필요합니다",403:"접근 권한이 없습니다",
+              404:"요청한 자료를 찾을 수 없습니다",409:"변경 사항을 적용할 수 없습니다",
+              503:"연결을 확인할 수 없습니다"}
+    detail = error.description if error.description != type(error).description else ""
+    response = error.get_response()
+    response.set_data(render_template("error.html", title=titles[error.code], detail=detail, code=error.code))
+    return response
+
+
 @app.get("/health")
 def health():
     with connect() as db:

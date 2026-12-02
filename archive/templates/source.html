@@ -1,15 +1,20 @@
 {% extends "base.html" %}
 {% block title %}원문 #{{ row.id }} · 지식 아카이브{% endblock %}
 {% block content %}
+<a href="{{ url_for('library') }}">자료실</a>
 <h1>원문 #{{ row.id }}</h1>
 <article class="paper">
   {% if row.sent_at %}<time datetime="{{ row.sent_at.isoformat() }}">{{ row.sent_at.strftime('%Y.%m.%d %H:%M %Z') }}</time>{% endif %}
+  <p class="meta">{{ row.kind or '유형 미상' }} · {{ row.author_name or row.author or '작성자 미상' }}
+    · {% if row.topic %}<a href="{{ url_for('library',topic=row.topic) }}">{{ row.topic }}</a>{% else %}미분류{% endif %}</p>
+  {% for tag in row.tags or [] %}<a href="{{ url_for('library',tag=tag) }}">#{{ tag }}</a> {% endfor %}
   {% if row.body %}<p class="reading">{{ row.body }}</p>{% endif %}
   {% if files or row.file_status == 'unavailable' %}
     <h2>첨부 파일</h2>
     {% if row.file_status == 'unavailable' %}<p class="warning">첨부 원본을 받지 못했습니다.</p>{% endif %}
     {% for f in files %}<p><a href="/file/{{ f.object_key }}">{{ f.filename }} 다운로드</a></p>{% endfor %}
   {% endif %}
+  {% if row.summary %}<h2>AI 요약</h2><p class="reading">{{ row.summary }}</p>{% endif %}
   {% if row.metadata %}<details><summary>자료 정보</summary><pre>{{ row.metadata|tojson(indent=2) }}</pre></details>{% endif %}
 </article>
 {% endblock %}

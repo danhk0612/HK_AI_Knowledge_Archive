@@ -10,14 +10,15 @@
 <div class="shell">
 <aside class="rail">
 <a class="brand" href="{{ url_for('index') }}">지식 아카이브</a>
-<nav aria-label="주 메뉴">
+{% if session.uid %}<nav aria-label="주 메뉴">
 {% for endpoint,label in [('timeline','날짜별 정리'),('library','자료실'),('topics','주제 관리'),('ask','AI 질문')] %}
 <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
 {% endfor %}
 </nav>
-{% if session.uid %}<nav class="account" aria-label="계정">
+<nav class="account" aria-label="계정">
 {% if g.is_admin %}<a href="/admin"{% if request.endpoint == 'admin' %} aria-current="page"{% endif %}>시스템 관리</a>{% endif %}
 <a href="{{ url_for('withdraw_consent') }}"{% if request.endpoint == 'withdraw_consent' %} aria-current="page"{% endif %}>수집 동의 철회</a>
+<form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button>로그아웃</button></form>
 </nav>{% endif %}
 </aside>
 <main id="main" tabindex="-1">{% block content %}{% endblock %}</main>

@@ -233,6 +233,26 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
         self.event(2, deleted=True)
         self.assertEqual(answer(self.db, "문서", fixture)[1], [])
 
+    def test_library_bulk_topics_and_logout(self):
+        for mid in (1,2):
+            apply(self.db,-7,mid,1,author=71,body=f"문서 {mid}")
+        admit(self.db,71)
+        with (app.test_client() as client,
+              patch("archive.views.connect",lambda: contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            with client.session_transaction() as session:
+                session.update(uid=71,csrf="fixture")
+            page=client.get("/library").get_data(as_text=True)
+            self.assertEqual(page.count('form="organize" name="messages"'),2)
+            response=client.post("/topics",data={"csrf":"fixture","action":"split","name":"회의록","messages":["1","2"]})
+            self.assertEqual(response.status_code,302)
+            self.assertIn("회의록 편집",client.get("/topics").get_data(as_text=True))
+            self.assertIn("회의록",client.get("/source/2").get_data(as_text=True))
+            self.assertEqual(self.db.execute("SELECT count(*) n FROM classification WHERE manual").fetchone()["n"],2)
+            self.assertEqual(client.post("/logout",data={"csrf":"wrong"}).status_code,403)
+            self.assertEqual(client.post("/logout",data={"csrf":"fixture"}).status_code,302)
+            self.assertEqual(client.get("/library").status_code,401)
+
     def test_topics(self):
         self.event(1, body="합성")
         change_topic(
