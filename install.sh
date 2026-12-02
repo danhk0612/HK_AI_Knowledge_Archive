@@ -31,6 +31,37 @@ if [ -z "${COMPOSE_PROJECT_NAME:-}" ]; then
     fi
 fi
 docker compose config --quiet
+# Older installations may already have a complete .env without a settings key.
+if [ -z "${ARCHIVE_SETTINGS_KEY:-}" ] && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?ARCHIVE_SETTINGS_KEY[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
+    docker compose up -d --wait db
+    saved=$(docker compose exec -T db psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d archive <<'SQL'
+SELECT 'SELECT 1 FROM installation i WHERE to_jsonb(i)->>''telegram_credentials'' IS NOT NULL
+        OR to_jsonb(i)->>''oidc_credentials'' IS NOT NULL LIMIT 1'
+WHERE to_regclass('installation') IS NOT NULL
+\gexec
+SELECT 'SELECT 1 FROM ai_gateway WHERE secret IS NOT NULL LIMIT 1'
+WHERE to_regclass('ai_gateway') IS NOT NULL
+\gexec
+SQL
+)
+    if [ -n "$saved" ]; then
+        echo "암호화된 설정이 있습니다. 기존 ARCHIVE_SETTINGS_KEY를 복원한 후 설치를 계속하세요." >&2
+        exit 1
+    fi
+    tmp=$(mktemp ./.env.XXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    sed '/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}ARCHIVE_SETTINGS_KEY[[:space:]]*=[[:space:]]*$/d' .env > "$tmp"
+    key=$(openssl rand -hex 32)
+    printf '\nARCHIVE_SETTINGS_KEY=%s\n' "$key" >> "$tmp"
+    mv "$tmp" .env
+    trap - EXIT
+fi
 docker compose --profile telegram --profile analysis up -d --build --wait
 docker compose exec -T web python -m archive.setup
-docker compose port web 8000 || true
+port=$(docker compose port web 8000 2>/dev/null || true)
+if [ -n "$port" ]; then
+    printf '웹 주소 http://%s\n' "$port"
+else
+    docker inspect -f '{{range .Config.Healthcheck.Test}}{{println .}}{{end}}' "$(docker compose ps -q web)" |
+        sed -n 's,.*http://127.0.0.1:\([0-9]*\)/health.*,웹 주소 http://127.0.0.1:\1,p'
+fi
