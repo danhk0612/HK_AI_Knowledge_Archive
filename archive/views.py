@@ -19,7 +19,7 @@ from flask import (
 from archive.access import admit, require_current_member, room_access, set_admin
 from archive.ai import Unavailable, answer
 from archive.db import connect
-from archive.lifecycle import FILES
+from archive.lifecycle import FILES, withdraw
 from archive.topics import change_topic
 
 
@@ -85,6 +85,17 @@ def register(app):
                 return response
 
         return view
+
+    @app.route("/consent/withdraw", methods=["GET", "POST"])
+    @authenticated
+    def withdraw_consent():
+        if request.method == "GET":
+            return render_template("withdraw.html")
+        if request.form.get("confirm") != "withdraw":
+            abort(400)
+        withdraw(g.db, g.actor)
+        session.clear()
+        return render_template("withdraw.html", complete=True)
 
     @app.route("/ask", methods=["GET", "POST"])
     @authenticated

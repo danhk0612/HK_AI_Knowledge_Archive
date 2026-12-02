@@ -1,14 +1,17 @@
 import contextlib
 import json
+from io import BytesIO
 import unittest
 from unittest.mock import patch
 
 import test_archive
 from werkzeug.datastructures import MultiDict
+from werkzeug.exceptions import Forbidden
 
 from archive.access import admit
 from archive.ai import Unavailable, answer, reserve
 from archive.daily import process_one
+from archive.lifecycle import apply, reconcile
 from archive.topics import change_topic
 from archive.web import app
 
@@ -64,6 +67,31 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
                     self.assertEqual(client.get("/file/00000000-0000-0000-0000-000000000001").status_code, 403)
             lookup.return_value.status_code = 503
             self.assertEqual(client.get("/admin").status_code, 503)
+
+    def test_member_withdrawal(self):
+        self.event(1, author=77, body="철회할 원문", files=[("test.txt", BytesIO(b"test"))])
+        apply(self.db, -7, 2, 1, author=78, body="남겨둘 원문")
+        self.db.execute("INSERT INTO classification(chat,id,summary) VALUES(-7,1,'시험 요약')")
+        with (
+            app.test_client() as client,
+            patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),
+            patch("archive.views.require_current_member"),
+        ):
+            with client.session_transaction() as session:
+                session.update(uid=77, csrf="fixture")
+            path = "/consent/withdraw"
+            self.assertEqual(client.post(path, data={"confirm":"withdraw"}).status_code, 403)
+            self.assertEqual(client.post(path, data={"csrf":"fixture"}).status_code, 400)
+            result = client.post(path, data={"csrf":"fixture", "confirm":"withdraw", "author":"78"})
+            self.assertIn("철회가 완료", result.get_data(as_text=True))
+            self.assertEqual(client.get("/library").status_code, 401)
+        with self.assertRaises(Forbidden):
+            admit(self.db, 77)
+        reconcile(self.db, self.root)
+        self.assertFalse(list(self.root.iterdir()))
+        self.assertIsNone(self.db.execute("SELECT 1 FROM classification").fetchone())
+        self.assertFalse(apply(self.db, -7, 3, 2, author=77, body="재수집"))
+        self.assertEqual(self.db.execute("SELECT body FROM message WHERE NOT deleted").fetchone()["body"], "남겨둘 원문")
 
     def test_ai(self):
         self.event(1, body="합성 문서")

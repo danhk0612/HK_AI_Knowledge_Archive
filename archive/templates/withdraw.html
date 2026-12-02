@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block content %}
+<h1>수집 동의 철회</h1>
+{% if complete %}
+<p>철회가 완료되었습니다. 이 그룹에서 작성한 자료가 아카이브에서 삭제되었으며 이후 작성하는 자료도 수집하지 않습니다.</p>
+{% else %}
+<p>현재 연결된 Telegram 그룹에서 본인이 작성한 원문·첨부와 이를 근거로 만든 요약·인용 답변을 아카이브에서 삭제합니다. 이후 작성하는 자료도 수집하지 않습니다.</p>
+<p>첨부 다운로드는 즉시 차단되고 원본 파일은 다음 정리 주기에 제거됩니다. 기존 백업은 별도로 보관되며 복원본은 격리됩니다.</p>
+<p>철회하면 아카이브 접근 권한을 잃습니다. 유일한 관리자라면 관리 화면을 계속 사용할 다른 회원에게 먼저 관리자 역할을 부여하세요.</p>
+<form method="post">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <label><input type="checkbox" name="confirm" value="withdraw" required> 자료 삭제와 접근 권한 상실을 확인했습니다.</label>
+  <button type="submit">동의 철회 및 내 자료 삭제</button>
+</form>
+{% endif %}{% endblock %}

@@ -17,6 +17,20 @@ def reconcile(db, root=FILES):
             path.unlink(missing_ok=True)
 
 
+def withdraw(db, author):
+    db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+    db.execute(
+        "INSERT INTO withdrawn_author SELECT chat,%s FROM connection ON CONFLICT DO NOTHING",
+        (author,),
+    )
+    rows = db.execute(
+        "SELECT chat,id,version FROM message JOIN connection USING(chat) WHERE author=%s AND NOT deleted",
+        (author,),
+    ).fetchall()
+    for row in rows:
+        apply(db, row["chat"], row["id"], row["version"], deleted=True)
+
+
 def apply(
     db,
     chat,
@@ -34,6 +48,10 @@ def apply(
     """Apply a normalized, ordered source event inside the caller's transaction."""
     db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
     if not db.execute("SELECT 1 FROM connection WHERE chat=%s", (chat,)).fetchone():
+        return False
+    if not deleted and db.execute(
+        "SELECT 1 FROM withdrawn_author WHERE chat=%s AND author=%s", (chat, author)
+    ).fetchone():
         return False
     key = (chat, message_id)
     old = db.execute(
