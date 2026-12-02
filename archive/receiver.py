@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import signal
+import time
 from pathlib import Path
 
 import requests
@@ -10,21 +11,30 @@ import tdjson
 
 from archive.consent import receive_event
 from archive.db import RECEIVER_LOCK, connect
+from archive.credentials import telegram_settings
 
 
 def run():
-    chat = int(os.environ["TELEGRAM_CHAT_ID"])
-    token = os.environ["TELEGRAM_BOT_TOKEN"]
-    api_id = int(os.environ["TELEGRAM_API_ID"])
-    api_hash = os.environ["TELEGRAM_API_HASH"]
+    while True:
+        with connect() as db:
+            settings = telegram_settings(db)
+        if settings:
+            break
+        time.sleep(5)
+    chat, token = settings["chat"], settings["token"]
+    os.environ["TELEGRAM_BOT_TOKEN"] = token
     response = requests.post(
         f"https://api.telegram.org/bot{token}/getChat",
         json={"chat_id": chat}, timeout=(4, 10), allow_redirects=False,
     )
     info = response.json().get("result", {}) if response.ok else {}
-    if (info.get("id") != chat or info.get("type") not in ("group", "supergroup")
-            or info.get("username") or info.get("active_usernames")):
-        raise RuntimeError("승인된 비공개 그룹을 확인할 수 없습니다.")
+    if settings["mode"] == "personal":
+        valid = info.get("type") == "private" and chat == settings["owner"]
+    else:
+        valid = (info.get("type") in ("group","supergroup") and not info.get("username")
+                 and not info.get("active_usernames"))
+    if not valid or info.get("id") != chat:
+        raise RuntimeError("설치 시 승인한 Telegram 대화를 확인할 수 없습니다.")
 
     with connect() as guard:
         guard.autocommit = True
@@ -34,7 +44,7 @@ def run():
             db.execute("INSERT INTO connection VALUES(true,%s) ON CONFLICT DO NOTHING", (chat,))
             if db.execute("SELECT chat FROM connection").fetchone()["chat"] != chat:
                 raise RuntimeError("설정된 그룹이 기존 연결과 다릅니다.")
-        listen(chat, token, api_id, api_hash)
+        listen(chat, token, settings["api_id"], settings["api_hash"])
 
 
 def listen(chat, token, api_id, api_hash):

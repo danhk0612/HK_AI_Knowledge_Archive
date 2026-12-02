@@ -4,7 +4,10 @@ from unittest.mock import patch
 
 from test_archive import ArchiveFixture
 from archive.setup import issue_code
-from archive.credentials import unseal
+from archive.credentials import telegram_settings, unseal
+from archive.access import require_current_member
+from archive.consent import group_text
+from werkzeug.exceptions import Forbidden
 from archive.web import app
 from flask import Flask
 from archive.views import register
@@ -14,6 +17,30 @@ import hashlib
 
 
 class Setup(ArchiveFixture, unittest.TestCase):
+    def test_personal_settings_first_source_and_isolation(self):
+        self.db.execute("UPDATE connection SET chat=42")
+        with patch.dict("os.environ", ARCHIVE_SETTINGS_KEY="12"*32):
+            encrypted = seal({"token":"42:fixture","api_id":7,"api_hash":"ab"*16})
+            self.db.execute("""UPDATE installation SET chat_mode='personal',selected_chat=42,
+                            installer_id=42,telegram_credentials=%s""", (encrypted,))
+            self.assertIsNone(telegram_settings(self.db))
+            self.db.execute("UPDATE installation SET complete=true")
+            self.assertEqual(telegram_settings(self.db)["chat"],42)
+            self.assertEqual(telegram_settings(self.db)["token"],"42:fixture")
+            msg = {"id":10,"chat_id":42,"date":1700000000,"sender_id":{"user_id":42},
+                   "content":{"@type":"messageText","text":{"text":"/consent"}}}
+            group_text(self.db,msg,new=True)
+            self.assertIsNone(self.db.execute("SELECT 1 FROM collection_consent").fetchone())
+            self.db.execute("INSERT INTO service_consent(chat,author,terms_version) VALUES(42,42,1)")
+            self.db.execute("INSERT INTO member VALUES(42,true)")
+            group_text(self.db,msg,new=True)
+            msg.update(id=11,content={"@type":"messageText","text":{"text":"첫 원문"}})
+            self.assertTrue(group_text(self.db,msg,new=True))
+            self.assertTrue(require_current_member(self.db,42))
+            self.db.execute("INSERT INTO message(chat,id,author,version,deleted) VALUES(42,12,99,1,false)")
+            with self.assertRaises(Forbidden):
+                require_current_member(self.db,99)
+
     def test_install_callback_requires_pairing_identity(self):
         self.db.execute("DELETE FROM connection")
         with (patch.dict("os.environ", ARCHIVE_SETTINGS_KEY="12"*32),

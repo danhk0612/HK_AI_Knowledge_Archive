@@ -9,6 +9,8 @@ from archive.consent_files import queue_file, finish_file, eligible_source, sour
 
 
 def telegram_human_member(chat, author):
+    if chat > 0:
+        return chat == author
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     try:
         response = requests.post(
@@ -40,6 +42,10 @@ def group_text(db, msg, *, new, human_member=telegram_human_member):
         if not new or msg.get("edit_date") or not human_member(chat, author):
             return False
         db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+        if db.execute("""SELECT 1 FROM installation WHERE complete AND installer_id IS NOT NULL
+                      AND NOT EXISTS(SELECT 1 FROM service_consent WHERE chat=%s AND author=%s)""",
+                      (chat,author)).fetchone():
+            return False
         table = "attachment_consent" if body == "/consent_files" else "collection_consent"
         db.execute(
             f"""INSERT INTO {table}(chat,author,command_id)

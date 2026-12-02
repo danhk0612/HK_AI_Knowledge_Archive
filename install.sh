@@ -31,6 +31,6 @@ if [ -z "${COMPOSE_PROJECT_NAME:-}" ]; then
     fi
 fi
 docker compose config --quiet
-docker compose up -d --build --wait
+docker compose --profile telegram up -d --build --wait
 docker compose exec -T web python -m archive.setup
 docker compose port web 8000 || true

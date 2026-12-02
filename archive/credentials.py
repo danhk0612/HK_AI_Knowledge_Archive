@@ -22,3 +22,18 @@ def seal(values):
 
 def unseal(blob):
     return json.loads(cipher().decrypt(bytes(blob)))
+
+
+def telegram_settings(db):
+    row = db.execute("""SELECT complete,chat_mode,selected_chat,installer_id,telegram_credentials
+                        FROM installation""").fetchone()
+    if row["telegram_credentials"]:
+        if not row["complete"]:
+            return None
+        return {**unseal(row["telegram_credentials"]), "chat":row["selected_chat"],
+                "mode":row["chat_mode"], "owner":row["installer_id"]}
+    if not all(os.getenv(k) for k in ("TELEGRAM_CHAT_ID","TELEGRAM_BOT_TOKEN","TELEGRAM_API_ID","TELEGRAM_API_HASH")):
+        return None
+    return {"chat":int(os.environ["TELEGRAM_CHAT_ID"]), "token":os.environ["TELEGRAM_BOT_TOKEN"],
+            "api_id":int(os.environ["TELEGRAM_API_ID"]), "api_hash":os.environ["TELEGRAM_API_HASH"],
+            "mode":"group", "owner":None}

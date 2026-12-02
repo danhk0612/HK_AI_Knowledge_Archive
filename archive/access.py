@@ -1,6 +1,7 @@
 import os
 
 import requests
+from archive.credentials import unseal
 from werkzeug.exceptions import Conflict, Forbidden, NotFound, ServiceUnavailable
 
 
@@ -17,7 +18,13 @@ def require_current_member(db, user_id):
     source = eligible(db, user_id)
     if not source:
         raise Forbidden()
-    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    setup = db.execute("SELECT chat_mode,selected_chat,installer_id,telegram_credentials FROM installation WHERE complete").fetchone()
+    if setup and setup["chat_mode"] == "personal":
+        if not user_id == setup["installer_id"] == setup["selected_chat"] == source["chat"]:
+            raise Forbidden()
+        return bool(source["admin"])
+    token = (unseal(setup["telegram_credentials"])["token"] if setup and setup["telegram_credentials"]
+             else os.getenv("TELEGRAM_BOT_TOKEN"))
     if not token:
         raise ServiceUnavailable("그룹 가입 상태를 확인할 수 없습니다.")
     try:
