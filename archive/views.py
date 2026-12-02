@@ -219,9 +219,13 @@ def register(app):
         page = listing_page()
         filters = {k: request.args[k] for k in ("q", "kind", "topic", "date", "tag") if request.args.get(k)}
         rows = g.db.execute(
-            """SELECT m.*, t.name topic FROM message m
+            """SELECT m.*, t.name topic, f.filenames FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
-            WHERE NOT deleted AND strpos(lower(coalesce(body,'')),lower(%s))>0
+            LEFT JOIN (
+                SELECT chat,id,string_agg(filename,E'\\n' ORDER BY filename) filenames
+                FROM attachment GROUP BY chat,id
+            ) f ON f.chat=m.chat AND f.id=m.id
+            WHERE NOT deleted AND strpos(lower(concat_ws(E'\\n',m.body,f.filenames)),lower(%s))>0
             AND (%s='' OR kind=%s) AND (%s='' OR t.name=%s)
             AND (nullif(%s,'')::date IS NULL OR sent_at::date=nullif(%s,'')::date)
             AND (%s='' OR %s=ANY(t.tags)) ORDER BY sent_at DESC NULLS LAST,id DESC LIMIT 101 OFFSET %s""",

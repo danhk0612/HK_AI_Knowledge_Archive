@@ -19,6 +19,31 @@ from archive.web import app
 
 
 class Features(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_library_attachment_names(self):
+        self.event(1, author=71, kind="document",
+                   files=[("회의.TXT", BytesIO(b"first")), ("자료.txt", BytesIO(b"second"))])
+        admit(self.db, 71)
+        with (app.test_client() as client,
+              patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member"),
+              patch("archive.views.FILES", self.root)):
+            with client.session_transaction() as session:
+                session["uid"] = 71
+            def search(name):
+                response = client.get("/library", query_string={"q": name, "kind": "document"})
+                self.assertEqual(response.status_code, 200)
+                return response.get_data(as_text=True)
+            self.assertEqual(search(".txt").count('href="/source/1"'), 1)
+            self.assertIn("회의.TXT", search("회의"))
+            detail = client.get("/source/1").get_data(as_text=True)
+            link = re.search(r'href="(/file/[^"]+)">자료.txt 다운로드', detail)[1]
+            with client.get(link) as response:
+                self.assertEqual(response.data, b"second")
+            self.event(2, author=71, kind="document", files=[("교체.txt", BytesIO(b"new"))])
+            self.assertNotIn('href="/source/1"', search("회의"))
+            self.assertIn("교체.txt", search("교체"))
+            self.assertEqual(client.get(link).status_code, 404)
+
     def test_older_library_and_timeline_pages(self):
         self.db.execute("""INSERT INTO message(chat,id,version,author,body,deleted)
             SELECT -7,n,1,71,CASE WHEN n<=201 THEN 'fixture' ELSE 'other' END,false

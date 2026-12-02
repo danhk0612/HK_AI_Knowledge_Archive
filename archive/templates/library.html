@@ -13,7 +13,7 @@
 <section class="catalogue" aria-label="검색 결과">
 {% for r in rows %}
   <article class="result">
-    <a class="preview" href="/source/{{ r.id }}">{{ r.body or r.kind or ('원문 #' ~ r.id) }}</a>
+    <a class="preview" href="/source/{{ r.id }}">{{ r.body or r.filenames or r.kind or ('원문 #' ~ r.id) }}{% if r.body and r.filenames %}<br>{{ r.filenames }}{% endif %}</a>
     <span class="meta">{{ r.topic or '미분류' }}</span>
     {% if r.sent_at %}<time datetime="{{ r.sent_at.isoformat() }}">{{ r.sent_at.strftime('%Y.%m.%d %H:%M') }}</time>{% else %}<span class="meta">날짜 미상</span>{% endif %}
   </article>
