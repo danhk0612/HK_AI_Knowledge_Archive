@@ -1,11 +1,12 @@
 import json
 
 from archive.ai import call
+from archive.db import ANALYSIS_LOCK
 
 
 def summarize_group(db, invoke=call):
     if not db.execute(
-        "SELECT pg_try_advisory_xact_lock(897666) AS acquired"
+        "SELECT pg_try_advisory_xact_lock(%s) AS acquired", (ANALYSIS_LOCK,)
     ).fetchone()["acquired"]:
         return False
     group = db.execute("""SELECT groups.day,groups.topic FROM (

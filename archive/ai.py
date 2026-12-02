@@ -91,6 +91,7 @@ def call(role, payload):
             "호출 결과와 비용 확인이 필요합니다. 예약 금액을 유지합니다."
         ) from exc
     with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(897665)")
         db.execute(
             "UPDATE ai_usage SET amount=%s,settled=true WHERE id=%s", (cost, entry)
         )

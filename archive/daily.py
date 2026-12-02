@@ -4,14 +4,14 @@ import time
 from datetime import datetime
 
 from archive.ai import Unavailable, call, embed
-from archive.db import connect
+from archive.db import ANALYSIS_LOCK, connect
 from archive.discussion import summarize_group
 from archive.media import searchable_text
 
 
 def process_one(db, invoke=call):
     if not db.execute(
-        "SELECT pg_try_advisory_xact_lock(897666) AS acquired"
+        "SELECT pg_try_advisory_xact_lock(%s) AS acquired", (ANALYSIS_LOCK,)
     ).fetchone()["acquired"]:
         return False
     row = db.execute("""SELECT m.* FROM message m LEFT JOIN daily_result d USING(chat,id)

@@ -2,12 +2,16 @@ import unittest
 
 import test_archive
 
+from archive.db import RECEIVER_LOCK, connect
 from archive.discussion import summarize_group
 from archive.lifecycle import apply
 
 
 class Discussion(test_archive.ArchiveFixture, unittest.TestCase):
     def test_summary_invalidation(self):
+        receiver = connect()
+        self.addCleanup(receiver.close)
+        receiver.execute("SELECT pg_advisory_lock(%s)", (RECEIVER_LOCK,))
         tid = self.db.execute(
             "INSERT INTO topic(name) VALUES('주제') RETURNING id"
         ).fetchone()["id"]

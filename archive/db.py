@@ -3,6 +3,7 @@ from psycopg.rows import dict_row
 
 
 RECEIVER_LOCK = 897666
+ANALYSIS_LOCK = 897667
 
 
 def connect():
