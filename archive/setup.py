@@ -1,10 +1,48 @@
 """One-time access for the installation wizard."""
 import hashlib
+import re
 import secrets
+
+import requests
 
 from flask import abort, redirect, render_template, request, session, url_for
 
 from archive.db import connect
+from archive.credentials import seal, unseal
+
+
+def telegram(token, method, **params):
+    try:
+        response = requests.post(f"https://api.telegram.org/bot{token}/{method}", json=params,
+                                 timeout=(3, 8), allow_redirects=False)
+        data = response.json() if response.status_code == 200 else {}
+        if data.get("ok") is True:
+            return data["result"]
+    except (requests.RequestException, ValueError):
+        pass
+    abort(400, "Telegram에서 확인하지 못했습니다. 봇 토큰·권한·연결 상태를 확인하세요.")
+
+
+def pair_chat(state):
+    token = unseal(state["telegram_credentials"])["token"]
+    for update in telegram(token, "getUpdates", timeout=0):
+        msg = update.get("message", {})
+        chat, sender = msg.get("chat", {}), msg.get("from", {})
+        commands = ("/connect", f"/connect@{state['bot_username']}")
+        if (not state["challenge"] or msg.get("text") not in {f"{c} {state['challenge']}" for c in commands}
+                or sender.get("is_bot", True) or msg.get("sender_chat") or msg.get("forward_origin")):
+            continue
+        if state["chat_mode"] == "personal":
+            if chat.get("type") == "private" and chat["id"] == sender["id"]:
+                return chat["id"], sender["id"]
+        elif chat.get("type") in ("group", "supergroup"):
+            info = telegram(token, "getChat", chat_id=chat["id"])
+            if info.get("username") or info.get("active_usernames"):
+                continue
+            member = telegram(token, "getChatMember", chat_id=chat["id"], user_id=sender["id"])
+            if member.get("status") in ("administrator", "creator"):
+                return chat["id"], sender["id"]
+    abort(400, "연결 메시지를 찾지 못했습니다. 선택한 대화에 표시된 명령을 직접 보낸 뒤 다시 확인하세요.")
 
 
 def digest(value):
@@ -40,15 +78,46 @@ def register_setup(app):
                 else:
                     if request.form.get("csrf") != session.get("csrf"):
                         abort(403)
+                    action = request.form.get("action", "mode")
+                    if action == "bot":
+                        token = request.form.get("token", "").strip()
+                        api_id = request.form.get("api_id", type=int)
+                        api_hash = request.form.get("api_hash", "").strip()
+                        if (not state["chat_mode"] or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token)
+                                or not api_id or not 0 < api_id < 2**31 or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash)):
+                            abort(400, "봇 토큰과 Telegram API ID·해시를 확인하세요.")
+                        bot = telegram(token, "getMe")
+                        if not bot.get("is_bot") or not bot.get("username") or str(bot.get("id")) != token.split(":")[0]:
+                            abort(400)
+                        encrypted = seal({"token":token, "api_id":api_id, "api_hash":api_hash})
+                        if not db.execute("""UPDATE installation SET telegram_credentials=%s,bot_username=%s,
+                                selected_chat=NULL, installer_id=NULL,challenge=NULL WHERE NOT complete AND session_hash=%s""",
+                                (encrypted, bot["username"], state["session_hash"])).rowcount:
+                            abort(403)
+                        return redirect(url_for("setup"))
+                    if action == "challenge" and state["bot_username"]:
+                        db.execute("""UPDATE installation SET challenge=%s,challenge_until=now()+interval '10 minutes'
+                                   WHERE NOT complete AND session_hash=%s""",
+                                   (secrets.token_urlsafe(16), state["session_hash"]))
+                        return redirect(url_for("setup"))
+                    if action == "pair" and state["telegram_credentials"]:
+                        chat, installer = pair_chat(state)
+                        if not db.execute("""UPDATE installation SET selected_chat=%s,installer_id=%s,challenge=NULL
+                               WHERE NOT complete AND session_hash=%s AND challenge=%s AND challenge_until>clock_timestamp()
+                               AND chat_mode=%s AND bot_username=%s""",
+                               (chat, installer, state["session_hash"], state["challenge"], state["chat_mode"], state["bot_username"])).rowcount:
+                            abort(400, "연결 코드가 만료되었습니다. 새 코드를 발급하세요.")
+                        return redirect(url_for("setup"))
                     mode = request.form.get("mode")
                     if mode not in ("group", "personal"):
                         abort(400)
-                    if not db.execute("""UPDATE installation SET chat_mode=%s
+                    if not db.execute("""UPDATE installation SET chat_mode=%s,
+                            selected_chat=NULL,installer_id=NULL,challenge=NULL
                             WHERE NOT complete AND session_hash=%s""",
                             (mode, state["session_hash"])).rowcount:
                         abort(403)
                 return redirect(url_for("setup"))
-            return render_template("setup.html", owner=owner, mode=state["chat_mode"])
+            return render_template("setup.html", owner=owner, mode=state["chat_mode"], state=state)
 
 
 if __name__ == "__main__":

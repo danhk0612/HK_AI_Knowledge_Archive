@@ -13,7 +13,30 @@
   </label>
   <button class="primary">채팅 유형 저장</button>
 </form>
-{% if mode %}<p role="status">채팅 유형을 저장했습니다.</p>{% endif %}
+{% if mode %}
+<h2>내 봇 연결</h2>
+{% if state.bot_username %}<p>확인된 봇 · @{{ state.bot_username }}</p>{% endif %}
+<p><a href="https://t.me/BotFather">BotFather에서 봇 만들기</a> · <a href="https://my.telegram.org/apps">Telegram API ID와 해시 확인</a></p>
+<form method="post" class="editor">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <label class="field">봇 토큰<input name="token" type="password" required autocomplete="off"></label>
+  <label class="field">Telegram API ID<input name="api_id" type="number" min="1" required></label>
+  <label class="field">Telegram API 해시<input name="api_hash" type="password" required autocomplete="off"></label>
+  <button name="action" value="bot">봇 확인 및 저장</button>
+</form>
+{% if state.bot_username %}
+<h2>Telegram 대화 연결</h2>
+{% if state.selected_chat %}<p role="status">연결된 채팅 ID · {{ state.selected_chat }}</p>{% endif %}
+<p>{% if mode == 'personal' %}<a href="https://t.me/{{ state.bot_username }}">봇과 1:1 대화 열기</a>{% else %}<a href="https://t.me/{{ state.bot_username }}?startgroup=true">비공개 그룹에 봇 추가</a> 후 봇을 관리자로 지정하세요.{% endif %}</p>
+<form method="post" class="editor">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <button name="action" value="challenge">10분 연결 코드 발급</button>
+  {% if state.challenge %}
+  <p>연결할 대화에 아래 명령을 직접 보내세요.</p>
+  <code>/connect@{{ state.bot_username }} {{ state.challenge }}</code>
+  <button name="action" value="pair">보낸 대화 확인</button>{% endif %}
+</form>
+{% endif %}{% endif %}
 {% else %}
 <form method="post" class="editor">
   <label class="field">설치 명령에 표시된 일회용 코드<input type="password" name="code" required autocomplete="off"></label>

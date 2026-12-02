@@ -9,6 +9,7 @@ sh install.sh
 ```
 
 ### 수동 설치
+마법사에서 입력한 봇 자격 증명은 DB에 암호화해 저장한다. 자동 설치는 `ARCHIVE_SETTINGS_KEY`를 별도로 생성한다. 수동 설치나 이전 개발판에서 마법사를 사용할 때는 `openssl rand -hex 32`로 만든 값을 이 변수에 설정하고 웹 컨테이너를 재생성한다. 이미 저장한 설정을 읽으려면 같은 키를 보관해야 한다.
 Docker Engine과 Compose v2 이상이 필요하다. 이 저장소를 checkout한 후 .env.example을 .env로 복사하고 POSTGRES_PASSWORD와 SESSION_KEY에 각각 독립적인 무작위 값을 설정한다. Linux에서는 생성 전에 umask 077을 적용한다. 각 값은 openssl rand -hex 32로 만들 수 있다.
 
 ```sh

@@ -7,8 +7,10 @@ if [ ! -e .env ]; then
     trap 'rm -f "$tmp"' EXIT
     password=$(openssl rand -hex 32)
     session_key=$(openssl rand -hex 32)
+    settings_key=$(openssl rand -hex 32)
     sed -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$password/" \
-        -e "s/^SESSION_KEY=$/SESSION_KEY=$session_key/" .env.example > "$tmp"
+        -e "s/^SESSION_KEY=$/SESSION_KEY=$session_key/" \
+        -e "s/^ARCHIVE_SETTINGS_KEY=$/ARCHIVE_SETTINGS_KEY=$settings_key/" .env.example > "$tmp"
     ln "$tmp" .env
     rm -f "$tmp"
     trap - EXIT
