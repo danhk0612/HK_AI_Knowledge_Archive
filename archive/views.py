@@ -50,6 +50,7 @@ def register(app):
     def login():
         if not oidc:
             abort(503)
+        session["withdraw_login"] = request.args.get("purpose") == "withdraw"
         return oidc.authorize_redirect(
             os.environ["OIDC_REDIRECT_URI"], nonce=secrets.token_urlsafe(32)
         )
@@ -67,17 +68,26 @@ def register(app):
             or not 0 < int(user_id) < 2**63
         ):
             abort(403)
-        with connect() as db:
-            require_current_member(db, int(user_id))
-            admit(db, int(user_id))
+        withdraw_only = session.pop("withdraw_login", False)
+        if not withdraw_only:
+            with connect() as db:
+                require_current_member(db, int(user_id))
+                admit(db, int(user_id))
         session.clear()
-        session.update(uid=int(user_id), csrf=secrets.token_urlsafe(32))
+        session["csrf"] = secrets.token_urlsafe(32)
+        if withdraw_only:
+            session["withdraw_uid"] = int(user_id)
+            return redirect(url_for("withdraw_consent"))
+        session["uid"] = int(user_id)
         return redirect(url_for("library"))
 
     def authenticated(fn):
         @wraps(fn)
         def view(*args, **kwargs):
             actor = session.get("uid")
+            withdrawal = request.endpoint == "withdraw_consent"
+            if withdrawal and not actor:
+                actor = session.get("withdraw_uid")
             if not actor:
                 abort(401)
             if request.method == "POST" and not secrets.compare_digest(
@@ -85,7 +95,15 @@ def register(app):
             ):
                 abort(403)
             with connect() as db:
-                g.is_admin = require_current_member(db, actor)
+                if withdrawal:
+                    if not db.execute("""SELECT 1 FROM connection c WHERE
+                        EXISTS (SELECT 1 FROM collection_consent WHERE chat=c.chat AND author=%s)
+                        OR EXISTS (SELECT 1 FROM attachment_consent WHERE chat=c.chat AND author=%s)
+                        OR EXISTS (SELECT 1 FROM message WHERE chat=c.chat AND author=%s AND NOT deleted)""",
+                        (actor, actor, actor)).fetchone():
+                        abort(403)
+                else:
+                    g.is_admin = require_current_member(db, actor)
                 g.db = db
                 g.actor = actor
                 response = make_response(fn(*args, **kwargs))

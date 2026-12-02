@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import test_archive
+from flask import Flask
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import Forbidden
 
@@ -16,9 +17,36 @@ from archive.daily import process_one
 from archive.lifecycle import apply, reconcile
 from archive.topics import change_topic
 from archive.web import app
+from archive.views import register
 
 
 class Features(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_withdraw_without_archived_message(self):
+        self.db.execute("INSERT INTO attachment_consent(chat,author,command_id) VALUES(-7,77,1)")
+        isolated = Flask("archive.web")
+        isolated.secret_key = "fixture"
+        isolated.add_url_rule("/", "index", lambda: "")
+        with (patch.dict("os.environ", OIDC_CLIENT_ID="test", OIDC_CLIENT_SECRET="test",
+                         OIDC_REDIRECT_URI="https://example.test/callback"),
+              patch("archive.views.OAuth") as oauth,
+              patch("archive.views.connect", lambda: contextlib.nullcontext(self.db))):
+            oidc = oauth.return_value.register.return_value
+            oidc.authorize_redirect.return_value = "redirect"
+            oidc.authorize_access_token.return_value = {"userinfo":{"id":77}}
+            register(isolated)
+            client = isolated.test_client()
+            client.get("/login?purpose=withdraw")
+            self.assertEqual(client.get("/callback").location, "/consent/withdraw")
+            self.assertEqual(client.get("/library").status_code, 401)
+            self.assertEqual(client.get("/consent/withdraw").status_code, 200)
+            with client.session_transaction() as current:
+                csrf = current["csrf"]
+            self.assertEqual(client.post("/consent/withdraw",
+                data={"confirm":"withdraw", "csrf":csrf}).status_code, 200)
+            self.assertIsNone(self.db.execute("SELECT 1 FROM member").fetchone())
+            self.assertIsNone(self.db.execute("SELECT 1 FROM attachment_consent").fetchone())
+            self.assertEqual(self.db.execute("SELECT author FROM withdrawn_author").fetchone()["author"], 77)
+
     def test_library_attachment_names(self):
         self.event(1, author=71, kind="document",
                    files=[("회의.TXT", BytesIO(b"first")), ("자료.txt", BytesIO(b"second"))])
