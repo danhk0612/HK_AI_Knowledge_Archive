@@ -77,7 +77,7 @@ def register(app):
             ):
                 abort(403)
             with connect() as db:
-                require_current_member(db, actor)
+                g.is_admin = require_current_member(db, actor)
                 g.db = db
                 g.actor = actor
                 response = make_response(fn(*args, **kwargs))

@@ -1,0 +1,55 @@
+:root {
+  --bg:#f7f7f4; --surface:#fff; --subtle:#f0f1ed; --fg:#222925; --muted:#56625c;
+  --line:#d9ded8; --control:#838d85; --accent:#245c50; --hover:#19483e; --active:#e8f0eb;
+  --focus:#17685c; --danger:#a22e2e; --warning:#80501b;
+  font: 14px/1.6 "Pretendard","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;
+  color:var(--fg); background:var(--bg); font-variant-numeric:tabular-nums;
+}
+* { box-sizing:border-box }
+body { margin:0; overflow-wrap:anywhere; word-break:keep-all }
+a { color:var(--accent); text-underline-offset:.18em }
+a:hover { color:var(--hover) }
+:focus-visible { outline:3px solid var(--focus); outline-offset:3px }
+.skip { position:absolute; top:-5rem; left:1rem; z-index:2; padding:8px; background:white }
+.skip:focus { top:8px }
+.shell { min-height:100vh; max-width:1600px; margin:auto; display:grid; grid-template-columns:224px minmax(0,1fr) }
+aside.rail { padding:32px 16px; border-right:1px solid var(--line); background:var(--subtle); display:flex; flex-direction:column; gap:32px }
+.brand { font-size:18px; font-weight:650; margin:0 10px; color:var(--fg); text-decoration:none }
+nav { display:grid; gap:4px }
+nav a { display:block; padding:8px 12px; color:var(--fg); text-decoration:none; border-inline-start:3px solid transparent }
+nav a[aria-current] { background:var(--active); color:var(--accent); border-color:var(--accent); font-weight:650 }
+.account { margin-top:auto }
+main { min-width:0; max-width:1152px; width:100%; padding:40px clamp(20px,4vw,64px) 64px }
+h1,h2,h3 { line-height:1.4; font-weight:650 }
+h1 { font-size:24px; margin:0 0 24px } h2 { font-size:19px; margin:32px 0 12px } h3 {font-size:16px}
+form,section { min-width:0 }
+input,select,textarea,button { font:inherit; color:inherit; max-width:100%; min-height:36px; border:1px solid var(--control); background:white; border-radius:5px; padding:7px 10px }
+input[type="checkbox"] { min-height:auto }
+button { cursor:pointer; font-weight:550 }
+button.primary,.button { background:var(--accent); color:white; border-color:var(--accent) }
+.button { display:inline-block; padding:9px 16px; border-radius:5px; text-decoration:none }
+.button:hover,button.primary:hover { color:white; background:var(--hover) }
+.search,.room-create { display:flex; flex-wrap:wrap; align-items:end; gap:12px }
+label.field { display:grid; gap:5px; min-width:0 }
+.search>.field { flex:1 }
+.filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:16px 0 }
+.catalogue { background:var(--surface); border-block:1px solid var(--line); padding:16px }
+.result { display:grid; grid-template-columns:minmax(0,1fr) minmax(85px,.22fr) 10em; gap:16px; padding:13px 0; align-items:baseline }
+.result+.result { border-top:1px solid var(--line) }
+.preview { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+.meta,time,small { color:var(--muted); font-size:13px }
+.reading { max-width:800px; white-space:pre-wrap; font-family:inherit; font-size:15px; line-height:1.75 }
+.paper { background:var(--surface); padding:24px; border-block:1px solid var(--line) }
+pre { white-space:pre-wrap; overflow-wrap:anywhere }
+.warning { color:var(--warning) }
+.login { max-width:520px; margin:12vh auto; padding:32px }
+.room-create { margin-top:16px }
+@media(max-width:1199px) { .shell { grid-template-columns:192px minmax(0,1fr) } main {padding:24px} }
+@media(max-width:767px) {
+  .shell { display:block } aside.rail { padding:12px 16px; gap:8px; border:0; border-bottom:1px solid var(--line) }
+  nav { display:flex; flex-wrap:wrap } .account { margin:0 } nav a {padding:6px 8px}
+  main {padding:24px 16px} .filters {grid-template-columns:repeat(2,minmax(0,1fr))}
+  input,select,textarea {font-size:16px} .result {display:flex; flex-wrap:wrap; gap:4px 12px}
+  .result>a {width:100%} .paper,.catalogue {padding:16px} .login {margin:8vh auto}
+}
+.field input { width:100%; min-width:0 }

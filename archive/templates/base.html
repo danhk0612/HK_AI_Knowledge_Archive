@@ -1,3 +1,24 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>지식 아카이브</title>
-<style>body{font:1rem/1.6 system-ui;color:#173635;max-width:60rem;margin:3rem auto;padding:1rem}input,button,select{font:inherit;padding:.4rem}form,article{margin:1rem 0}a{color:#165c57}pre{white-space:pre-wrap}</style>
-<nav><a href="/timeline">날짜별 정리</a> · <a href="/library">자료실</a> · <a href="/topics">주제 관리</a> · <a href="/ask">질문</a> · <a href="/admin">관리</a>{% if session.uid %} · <a href="{{ url_for('withdraw_consent') }}">수집 동의 철회</a>{% endif %}</nav><main>{% block content %}{% endblock %}</main></html>
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}지식 아카이브{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='archive.css') }}">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 이동</a>
+<div class="shell">
+<aside class="rail">
+<a class="brand" href="{{ url_for('index') }}">지식 아카이브</a>
+<nav aria-label="주 메뉴">
+{% for endpoint,label in [('timeline','날짜별 정리'),('library','자료실'),('topics','주제 관리'),('ask','AI 질문')] %}
+<a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}
+</nav>
+{% if session.uid %}<nav class="account" aria-label="계정">
+{% if g.is_admin %}<a href="/admin"{% if request.endpoint == 'admin' %} aria-current="page"{% endif %}>시스템 관리</a>{% endif %}
+<a href="{{ url_for('withdraw_consent') }}"{% if request.endpoint == 'withdraw_consent' %} aria-current="page"{% endif %}>수집 동의 철회</a>
+</nav>{% endif %}
+</aside>
+<main id="main" tabindex="-1">{% block content %}{% endblock %}</main>
+</div></body></html>

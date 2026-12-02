@@ -1,5 +1,8 @@
 <!doctype html>
-<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>지식 아카이브</title>
-<style>body{max-width:42rem;margin:12vh auto;padding:2rem;font:1.1rem/1.65 system-ui;color:#193436;background:#f6faf8}h1{font-size:2.6rem}a{color:#145b55}</style>
-<main><h1>지식 아카이브</h1><p>Telegram 연결을 보류한 설치입니다. 실제 그룹 자료 수집과 외부 AI 전송은 꺼져 있습니다.</p>{% if oidc %}<p><a href="/login">Telegram 로그인</a></p>{% endif %}<a href="/health">저장소 연결 상태 확인</a></main></html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>지식 아카이브</title><link rel="stylesheet" href="{{ url_for('static',filename='archive.css') }}"></head>
+<body><main class="login paper"><h1>지식 아카이브</h1>
+{% if oidc %}<p>연결된 Telegram 그룹에서 작성한 자료를 찾아보고 원문을 확인하세요.</p>
+<p><a class="button" href="/login">Telegram 로그인</a></p>
+{% else %}<p>Telegram 로그인 설정이 필요합니다.</p>{% endif %}
+<a href="/health">저장소 연결 상태 확인</a></main></body></html>

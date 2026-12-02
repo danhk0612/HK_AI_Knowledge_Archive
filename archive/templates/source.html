@@ -1,1 +1,15 @@
-{% extends "base.html" %}{% block content %}<h1>원본 #{{row.id}}</h1><time>{{row.sent_at}}</time><pre>{{row.body}}</pre>{% if row.file_status=="unavailable" %}<p>첨부 원본을 받지 못했습니다.</p>{% endif %}{% if row.metadata %}<details><summary>자료 정보</summary><pre>{{row.metadata|tojson(indent=2)}}</pre></details>{% endif %}{% for f in files %}<p><a href="/file/{{f.object_key}}">{{f.filename}}</a></p>{% endfor %}{% endblock %}
+{% extends "base.html" %}
+{% block title %}원문 #{{ row.id }} · 지식 아카이브{% endblock %}
+{% block content %}
+<h1>원문 #{{ row.id }}</h1>
+<article class="paper">
+  {% if row.sent_at %}<time datetime="{{ row.sent_at.isoformat() }}">{{ row.sent_at.strftime('%Y.%m.%d %H:%M %Z') }}</time>{% endif %}
+  {% if row.body %}<p class="reading">{{ row.body }}</p>{% endif %}
+  {% if files or row.file_status == 'unavailable' %}
+    <h2>첨부 파일</h2>
+    {% if row.file_status == 'unavailable' %}<p class="warning">첨부 원본을 받지 못했습니다.</p>{% endif %}
+    {% for f in files %}<p><a href="/file/{{ f.object_key }}">{{ f.filename }} 다운로드</a></p>{% endfor %}
+  {% endif %}
+  {% if row.metadata %}<details><summary>자료 정보</summary><pre>{{ row.metadata|tojson(indent=2) }}</pre></details>{% endif %}
+</article>
+{% endblock %}

@@ -6,7 +6,8 @@ from werkzeug.exceptions import Conflict, Forbidden, NotFound, ServiceUnavailabl
 
 def eligible(db, user_id):
     return db.execute(
-        """SELECT chat FROM message JOIN connection USING(chat)
+        """SELECT chat, member.admin FROM message JOIN connection USING(chat)
+        LEFT JOIN member ON member.id=message.author
         WHERE author=%s AND NOT deleted LIMIT 1""",
         (user_id,),
     ).fetchone()
@@ -37,6 +38,7 @@ def require_current_member(db, user_id):
         raise Forbidden("그룹을 탈퇴했거나 그룹에서 제외되었습니다.")
     if status not in ("creator", "administrator", "member", "restricted"):
         raise ServiceUnavailable("그룹 가입 상태를 확인할 수 없습니다.")
+    return bool(source["admin"])
 
 
 def admit(db, user_id):
