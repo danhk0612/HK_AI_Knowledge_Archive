@@ -5,6 +5,7 @@ import os
 import requests
 
 from archive.lifecycle import LOCK, apply
+from archive.consent_files import queue_file, finish_file, eligible_source
 
 
 def telegram_human_member(chat, author):
@@ -30,20 +31,18 @@ def group_text(db, msg, *, new, human_member=telegram_human_member):
     chat, mid = msg["chat_id"], msg["id"]
     author = msg["sender_id"].get("user_id")
     content = msg["content"]
-    if (not author or msg.get("is_outgoing") or msg.get("forward_info")
-            or msg.get("via_bot_user_id") or msg.get("has_protected_content")
-            or msg.get("self_destruct_type") or msg.get("auto_delete_in", 0) > 0
-            or content["@type"] != "messageText"):
+    if not eligible_source(msg) or content["@type"] != "messageText":
         return False
     if not db.execute("SELECT 1 FROM connection WHERE chat=%s", (chat,)).fetchone():
         return False
     body = content["text"]["text"]
-    if body == "/consent":
+    if body in ("/consent", "/consent_files"):
         if not new or msg.get("edit_date") or not human_member(chat, author):
             return False
         db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+        table = "attachment_consent" if body == "/consent_files" else "collection_consent"
         db.execute(
-            """INSERT INTO collection_consent(chat,author,command_id)
+            f"""INSERT INTO {table}(chat,author,command_id)
                SELECT %s,%s,%s WHERE NOT EXISTS (
                    SELECT 1 FROM withdrawn_author WHERE chat=%s AND author=%s)
                ON CONFLICT DO NOTHING""", (chat, author, mid, chat, author)
@@ -77,17 +76,25 @@ def remove_group_message(db, chat, mid):
 def receive_event(db, event, chat, send):
     """Consume events for the selected group from the authenticated TDLib client."""
     kind = event["@type"]
-    if kind == "updateNewMessage":
+    if kind == "file" and isinstance(event.get("@extra"), dict) and event["@extra"].get("archive_chat") == chat:
+        finish_file(db, event, send)
+    elif kind == "updateNewMessage":
         msg = event["message"]
         if msg["chat_id"] == chat:
-            group_text(db, msg, new=True)
+            if msg["content"]["@type"] == "messageText":
+                group_text(db, msg, new=True)
+            else:
+                queue_file(db, msg, send, new=True)
     elif kind == "updateMessageContent" and event["chat_id"] == chat:
         mid = event["message_id"]
         if db.execute("SELECT 1 FROM message WHERE chat=%s AND id=%s AND NOT deleted",
                       (chat, mid)).fetchone():
             send("getMessage", chat_id=chat, message_id=mid)
     elif kind == "message" and event.get("@extra") == "getMessage" and event["chat_id"] == chat:
-        if event["content"]["@type"] != "messageText" or event["content"]["text"]["text"] == "/consent":
+        if event["content"]["@type"] != "messageText":
+            if not queue_file(db, event, send, new=False):
+                remove_group_message(db, chat, event["id"])
+        elif not eligible_source(event) or event["content"]["text"]["text"] in ("/consent", "/consent_files"):
             remove_group_message(db, chat, event["id"])
         elif db.execute(
             "SELECT 1 FROM collection_consent WHERE chat=%s AND author=%s AND command_id<%s",

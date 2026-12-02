@@ -1,0 +1,104 @@
+"""TDLib attachment downloads gated by the author's separate consent."""
+from datetime import UTC, datetime
+from pathlib import Path
+import os
+
+import requests
+
+from archive.lifecycle import FILES, LOCK, apply
+
+
+def eligible_source(msg):
+    return (msg["sender_id"].get("user_id") and not msg.get("is_outgoing")
+            and not msg.get("forward_info") and not msg.get("via_bot_user_id")
+            and not msg.get("has_protected_content") and not msg.get("self_destruct_type")
+            and not msg.get("auto_delete_in", 0))
+
+
+def group_allows_files(chat):
+    token = os.environ["TELEGRAM_BOT_TOKEN"]
+    try:
+        response = requests.post(f"https://api.telegram.org/bot{token}/getChat",
+                                 json={"chat_id": chat}, timeout=(3, 5), allow_redirects=False)
+        info = response.json().get("result", {}) if response.status_code == 200 else {}
+    except (requests.RequestException, ValueError):
+        return False
+    return info.get("id") == chat and not info.get("has_protected_content")
+
+
+def media_file(content):
+    kind = content["@type"]
+    if kind == "messagePhoto":
+        sizes = content["photo"]["sizes"]
+        if sizes:
+            largest = max(sizes, key=lambda s: s["width"] * s["height"])
+            return "photo", "photo.jpg", largest["photo"]
+    formats = {
+        "messageDocument": ("document", "document", "document"),
+        "messageVideo": ("video", "video", "video.mp4"),
+        "messageAudio": ("audio", "audio", "audio"),
+        "messageAnimation": ("animation", "animation", "animation"),
+        "messageVoiceNote": ("voice_note", "voice", "voice.ogg"),
+        "messageVideoNote": ("video_note", "video", "video.mp4"),
+        "messageSticker": ("sticker", "sticker", "sticker"),
+    }
+    if kind in formats:
+        key, field, fallback = formats[kind]
+        item = content[key]
+        return key, Path(item.get("file_name") or fallback).name, item[field]
+    return None
+
+
+def queue_file(db, msg, send, *, new, check_group=group_allows_files):
+    media = media_file(msg["content"])
+    if not media or not eligible_source(msg):
+        return False
+    chat, mid = msg["chat_id"], msg["id"]
+    author = msg["sender_id"]["user_id"]
+    if not db.execute(
+        "SELECT 1 FROM attachment_consent WHERE chat=%s AND author=%s AND command_id<%s",
+        (chat, author, mid),
+    ).fetchone() or not check_group(chat):
+        return False
+    db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+    row = db.execute("SELECT version,deleted FROM message WHERE chat=%s AND id=%s",
+                     (chat, mid)).fetchone()
+    if row and (new or row["deleted"]):
+        return True
+    kind, filename, file = media
+    version = max(msg["date"], msg.get("edit_date", 0), row["version"] + 1 if row else 0)
+    if not apply(db, chat, mid, version, author=author,
+                 sent_at=datetime.fromtimestamp(msg["date"], UTC), kind=kind,
+                 body=msg["content"].get("caption", {}).get("text", "")):
+        return False
+    db.execute("UPDATE message SET file_status='unavailable' WHERE chat=%s AND id=%s", (chat, mid))
+    send("downloadFile", file_id=file["id"], priority=1, offset=0, limit=0, synchronous=True,
+         **{"@extra": {"archive_chat":chat, "mid":mid, "version":version, "filename":filename}})
+    return True
+
+
+def finish_file(db, event, send, *, root=FILES):
+    extra = event["@extra"]
+    local = event["local"]
+    if not local["is_downloading_completed"]:
+        return False
+    try:
+        db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+        chat, mid = extra["archive_chat"], extra["mid"]
+        row = db.execute(
+            """SELECT m.* FROM message m JOIN attachment_consent c USING(chat,author)
+               WHERE m.chat=%s AND m.id=%s AND m.version=%s AND NOT deleted
+               AND m.id>c.command_id AND file_status='unavailable'""",
+            (chat, mid, extra["version"]),
+        ).fetchone()
+        if not row:
+            return False
+        with open(local["path"], "rb") as stream:
+            if not apply(db, chat, mid, row["version"] + 1, author=row["author"],
+                         kind=row["kind"], sent_at=row["sent_at"], body=row["body"],
+                         files=[(extra["filename"], stream)], root=root):
+                return False
+        db.execute("UPDATE message SET file_status='ready' WHERE chat=%s AND id=%s", (chat, mid))
+        return True
+    finally:
+        send("deleteFile", file_id=event["id"])

@@ -23,6 +23,7 @@ def withdraw(db, author):
         "INSERT INTO withdrawn_author SELECT chat,%s FROM connection ON CONFLICT DO NOTHING",
         (author,),
     )
+    db.execute("DELETE FROM attachment_consent WHERE author=%s AND chat IN (SELECT chat FROM connection)", (author,))
     db.execute("DELETE FROM collection_consent WHERE author=%s AND chat IN (SELECT chat FROM connection)", (author,))
     rows = db.execute(
         "SELECT chat,id,version FROM message JOIN connection USING(chat) WHERE author=%s AND NOT deleted",

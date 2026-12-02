@@ -3,7 +3,8 @@ from io import BytesIO
 
 import test_archive
 
-from archive.consent import group_text
+from archive.consent import group_text, remove_group_message
+from archive.consent_files import queue_file, finish_file
 from archive.lifecycle import withdraw
 from archive.ingest import expire, receive
 from archive.lifecycle import reconcile
@@ -28,6 +29,40 @@ class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
         withdraw(self.db, 7)
         deliver(4, "/consent")
         self.assertFalse(deliver(7, "철회 후"))
+
+    def test_attachment_opt_in_and_late_download(self):
+        msg = {"id": 1, "chat_id": -7, "date": 1700000000, "sender_id": {"user_id": 7}}
+        def consent(mid, command):
+            group_text(self.db, dict(msg, id=mid, content={"@type": "messageText", "text": {"text": command}}),
+                       new=True, human_member=lambda *_: True)
+        requests = []
+        def send(method, **params):
+            if method == "downloadFile":
+                requests.append(params["@extra"])
+        doc = {"@type":"messageDocument", "document":{"file_name":"sample.txt","document":{"id":9}}}
+        def queue(mid):
+            return queue_file(self.db, dict(msg,id=mid,content=doc), send, new=True, check_group=lambda _: True)
+        path = self.root / "tdlib-sample"
+        path.write_bytes(b"example")
+        def finish(extra):
+            return finish_file(self.db, {"@extra":extra,"id":9,"local":{"path":str(path),"is_downloading_completed":True}},
+                               send, root=self.root)
+        consent(1, "/consent")
+        self.assertFalse(queue(2))
+        self.assertFalse(requests)
+        consent(3, "/consent_files")
+        self.assertFalse(queue(2))
+        self.assertTrue(queue(4))
+        self.assertTrue(finish(requests[-1]))
+        self.assertEqual(next(self.root.glob("*.blob")).read_bytes(), b"example")
+        self.assertTrue(queue(5))
+        remove_group_message(self.db, -7, 5)
+        self.assertFalse(finish(requests[-1]))
+        self.assertTrue(queue(6))
+        withdraw(self.db, 7)
+        self.assertFalse(finish(requests[-1]))
+        self.assertFalse(queue(7))
+        self.assertIsNone(self.db.execute("SELECT 1 FROM attachment").fetchone())
 
     def test_large_file_and_expiry(self):
         msg = {
