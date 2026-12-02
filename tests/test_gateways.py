@@ -102,6 +102,27 @@ class Gateways(ArchiveFixture, unittest.TestCase):
         self.assertEqual(db.execute("SELECT version FROM daily_result WHERE id=1").fetchone()["version"],2)
         self.assertEqual(queues(),{})
 
+    def test_failed_photo_does_not_block_text(self):
+        db = self.db
+        db.execute("INSERT INTO service_consent VALUES(-7,71,1,'2026-10-01')")
+        db.execute("UPDATE analysis_control SET ready=true")
+        for mid,kind in ((1,"photo"),(2,"text")):
+            apply(db,-7,mid,1,author=71,sent_at="2026-11-02",kind=kind,body="합성")
+        def read(db,row,invoke):
+            if row["kind"]=="photo":
+                raise Unavailable("비전 연결 꺼짐")
+            return row["body"]
+        def invoke(role,payload):
+            return ("mock", {"data":[{"embedding":[0.2]}]} if role=="embedding" else
+                    {"choices":[{"message":{"content":'{"summary":"합성"}'}}]})
+        with patch("archive.daily.searchable_text",read):
+            self.assertTrue(process_one(db,invoke))
+            self.assertTrue(process_one(db,invoke))
+            self.assertFalse(process_one(db,invoke))
+        self.assertEqual(db.execute("SELECT id FROM daily_result").fetchone()["id"],2)
+        self.assertEqual(request_backlog(db),0)
+        self.assertEqual(request_backlog(db,include_review=True),1)
+
     def test_nonfinite_budget_is_rejected(self):
         self.db.execute("INSERT INTO member VALUES(71,true)")
         with (app.test_client() as client, patch("archive.views.connect",lambda: nullcontext(self.db)),

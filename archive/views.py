@@ -265,7 +265,7 @@ def register(app):
                 if form["action"] == "backlog_options":
                     g.db.execute("UPDATE analysis_control SET auto_resume=%s",(form.get("auto_resume")=="on",))
                 elif control["ready"]:
-                    request_backlog(g.db)
+                    request_backlog(g.db,include_review=True)
                 else:
                     abort(400,"요약과 임베딩 연결을 먼저 설정하세요.")
                 return redirect(url_for("admin"))
@@ -374,6 +374,7 @@ def register(app):
             "admin.html",
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
             backlog=g.db.execute("""SELECT count(*) FILTER (WHERE analysis_queue='held') AS held,
+                       count(*) FILTER (WHERE analysis_queue='review') AS review,
                        count(*) FILTER (WHERE analysis_queue='requested') AS requested FROM pending_analysis""").fetchone(),
             gateways=[{"name":state["gateway"], "enabled":state["enabled"], "has_key":has_key(state),
                        "source":state["key_source"]} for state in (gateway_settings(g.db,n) for n in GATEWAYS)],

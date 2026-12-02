@@ -56,10 +56,10 @@ def refresh_analysis(db):
             request_backlog(db)
 
 
-def request_backlog(db):
+def request_backlog(db, *, include_review=False):
     return db.execute("""UPDATE message m SET analysis_queue='requested'
                          FROM pending_analysis p WHERE (m.chat,m.id,m.version)=(p.chat,p.id,p.version)
-                         AND m.analysis_queue='held'""").rowcount
+                         AND (m.analysis_queue='held' OR (%s AND m.analysis_queue='review'))""",(include_review,)).rowcount
 
 
 def reserve(db, role):

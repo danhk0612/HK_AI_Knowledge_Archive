@@ -18,7 +18,10 @@ def process_one(db, invoke=call, *, queue="daily"):
                         ORDER BY sent_at,id LIMIT 1""",(queue,)).fetchone()
     if not row:
         return False
-    text = searchable_text(db, row, invoke)
+    try:
+        text = searchable_text(db, row, invoke)
+    except (Unavailable, FileNotFoundError, KeyError, IndexError):
+        return defer_source(db,row)
     if not text:
         db.execute("SELECT pg_advisory_xact_lock(897663)")
         db.execute("""INSERT INTO daily_result SELECT chat,id,version FROM ai_source
@@ -56,7 +59,12 @@ def process_one(db, invoke=call, *, queue="daily"):
             "max_tokens": 512,
         },
     )
-    analysis = json.loads(result["choices"][0]["message"]["content"])
+    try:
+        analysis = json.loads(result["choices"][0]["message"]["content"])
+        if not isinstance(analysis,dict) or not isinstance(analysis.get("summary"),str):
+            return defer_source(db,row)
+    except (KeyError, ValueError, IndexError, TypeError):
+        return defer_source(db,row)
     topic = analysis.get("topic")
     if topic not in [r["id"] for r in candidates]:
         topic = None
@@ -97,6 +105,12 @@ def process_one(db, invoke=call, *, queue="daily"):
     )
     db.execute("UPDATE message SET analysis_queue='daily' WHERE chat=%s AND id=%s AND version=%s",
                (row["chat"],row["id"],row["version"]))
+    return True
+
+
+def defer_source(db, row):
+    db.execute("""UPDATE message SET analysis_queue='review' WHERE chat=%s AND id=%s AND version=%s
+                  AND NOT deleted""",(row["chat"],row["id"],row["version"]))
     return True
 
 
