@@ -6,7 +6,7 @@ from test_archive import ArchiveFixture
 from archive.setup import issue_code
 from archive.credentials import telegram_settings, unseal
 from archive.access import require_current_member
-from archive.consent import group_text
+from archive.consent import group_text, receive_event
 from werkzeug.exceptions import Forbidden
 from archive.web import app
 from flask import Flask
@@ -17,6 +17,23 @@ import hashlib
 
 
 class Setup(ArchiveFixture, unittest.TestCase):
+    def test_signup_before_first_source(self):
+        browser = app.test_client()
+        with browser.session_transaction() as s:
+            s.update(join_uid=9, csrf="fixture")
+        with (patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.verify_membership") as membership):
+            self.assertEqual(browser.get("/library").status_code,401)
+            self.assertEqual(browser.post("/join",data={"csrf":"fixture"}).status_code,403)
+            self.assertEqual(browser.post("/join",data={"csrf":"fixture","consent":"yes"}).status_code,200)
+            self.assertIsNone(self.db.execute("SELECT 1 FROM member").fetchone())
+            self.event(1,author=9,body="첫 원문")
+            membership.side_effect = Forbidden()
+            self.assertEqual(browser.get("/join").status_code,403)
+            membership.side_effect = None
+            self.assertEqual(browser.get("/join").location,"/library")
+            self.assertIsNotNone(self.db.execute("SELECT 1 FROM member WHERE id=9").fetchone())
+
     def test_personal_settings_first_source_and_isolation(self):
         self.db.execute("UPDATE connection SET chat=42")
         with patch.dict("os.environ", ARCHIVE_SETTINGS_KEY="12"*32):
@@ -35,7 +52,10 @@ class Setup(ArchiveFixture, unittest.TestCase):
             self.db.execute("INSERT INTO member VALUES(42,true)")
             group_text(self.db,msg,new=True)
             msg.update(id=11,content={"@type":"messageText","text":{"text":"첫 원문"}})
-            self.assertTrue(group_text(self.db,msg,new=True))
+            receive_event(self.db,{"@type":"updateNewMessage","message":msg},42,None)
+            self.assertIsNone(self.db.execute("SELECT 1 FROM message").fetchone())
+            msg["date"] = self.db.execute("SELECT ceil(extract(epoch FROM clock_timestamp()))::bigint AS ts").fetchone()["ts"]
+            receive_event(self.db,{"@type":"updateNewMessage","message":msg},42,None)
             self.assertTrue(require_current_member(self.db,42))
             self.db.execute("INSERT INTO message(chat,id,author,version,deleted) VALUES(42,12,99,1,false)")
             with self.assertRaises(Forbidden):

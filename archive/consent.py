@@ -94,6 +94,11 @@ def receive_event(db, event, chat, send):
     elif kind == "updateNewMessage":
         msg = event["message"]
         if msg["chat_id"] == chat:
+            author = msg["sender_id"].get("user_id")
+            if db.execute("""SELECT 1 FROM installation WHERE complete AND NOT EXISTS
+                          (SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1
+                           AND accepted_at<=to_timestamp(%s))""", (chat,author,msg["date"])).fetchone():
+                return
             if msg["content"]["@type"] == "messageText":
                 if group_text(db, msg, new=True) and not msg.get("edit_date"):
                     command = msg["content"]["text"]["text"].split(maxsplit=1)

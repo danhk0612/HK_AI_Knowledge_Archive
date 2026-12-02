@@ -17,12 +17,12 @@ from flask import (
     url_for,
 )
 
-from archive.access import admit, require_current_member, room_access, set_admin
+from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
 from archive.ai import Unavailable, answer
 from archive.db import connect
 from archive.credentials import unseal
 from archive.setup import digest
-from archive.lifecycle import FILES, withdraw
+from archive.lifecycle import FILES, LOCK, withdraw
 from archive.topics import change_topic
 from archive.transfer import export_zip, import_zip, date_range
 
@@ -100,15 +100,14 @@ def register(app):
                 db.execute("INSERT INTO member VALUES(%s,true)", (actor,))
                 db.execute("INSERT INTO service_consent(chat,author,terms_version) VALUES(%s,%s,1)", (chat,actor))
                 db.execute("UPDATE installation SET complete=true,session_hash=NULL,code_hash=NULL,challenge=NULL")
-        elif not withdraw_only:
-            with connect() as db:
-                require_current_member(db, int(user_id))
-                admit(db, int(user_id))
         session.clear()
         session["csrf"] = secrets.token_urlsafe(32)
         if withdraw_only:
             session["withdraw_uid"] = int(user_id)
             return redirect(url_for("withdraw_consent"))
+        if not setup:
+            session["join_uid"] = int(user_id)
+            return redirect(url_for("join"))
         session["uid"] = int(user_id)
         if setup:
             return redirect(url_for("first_source"))
@@ -133,7 +132,7 @@ def register(app):
             actor = session.get("uid")
             withdrawal = request.endpoint == "withdraw_consent"
             if withdrawal and not actor:
-                actor = session.get("withdraw_uid")
+                actor = session.get("withdraw_uid") or session.get("join_uid")
             if not actor:
                 abort(401)
             if request.method == "POST" and not secrets.compare_digest(
@@ -145,11 +144,16 @@ def register(app):
                     if not db.execute("""SELECT 1 FROM connection c WHERE
                         EXISTS (SELECT 1 FROM collection_consent WHERE chat=c.chat AND author=%s)
                         OR EXISTS (SELECT 1 FROM attachment_consent WHERE chat=c.chat AND author=%s)
-                        OR EXISTS (SELECT 1 FROM message WHERE chat=c.chat AND author=%s AND NOT deleted)""",
-                        (actor, actor, actor)).fetchone():
+                        OR EXISTS (SELECT 1 FROM message WHERE chat=c.chat AND author=%s AND NOT deleted)
+                        OR EXISTS (SELECT 1 FROM service_consent WHERE chat=c.chat AND author=%s)""",
+                        (actor, actor, actor, actor)).fetchone():
                         abort(403)
                 else:
-                    g.is_admin = require_current_member(db, actor)
+                    try:
+                        g.is_admin = require_current_member(db, actor)
+                    except ConsentRequired:
+                        session["join_uid"] = session.pop("uid")
+                        return redirect(url_for("join"))
                 g.db = db
                 g.actor = actor
                 response = make_response(fn(*args, **kwargs))
@@ -157,6 +161,36 @@ def register(app):
                 return response
 
         return view
+
+    @app.route("/join", methods=["GET","POST"])
+    def join():
+        actor = session.get("join_uid")
+        if not actor:
+            return redirect(url_for("library" if session.get("uid") else "login"))
+        with connect() as db:
+            connection = db.execute("SELECT chat FROM connection").fetchone()
+            if not connection:
+                abort(503, "아직 Telegram 대화가 연결되지 않았습니다.")
+            chat = connection["chat"]
+            verify_membership(db,chat,actor)
+            if request.method == "POST":
+                if request.form.get("csrf") != session.get("csrf") or request.form.get("consent") != "yes":
+                    abort(403)
+                db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+            if db.execute("SELECT 1 FROM withdrawn_author WHERE chat=%s AND author=%s",(chat,actor)).fetchone():
+                abort(403, "수집 동의를 철회한 계정입니다.")
+            if request.method == "POST":
+                db.execute("""INSERT INTO service_consent(chat,author,terms_version) VALUES(%s,%s,1)
+                              ON CONFLICT DO NOTHING""",(chat,actor))
+            agreed = db.execute("SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1",
+                                (chat,actor)).fetchone()
+            if agreed and eligible(db,actor):
+                admit(db,actor)
+                session.pop("join_uid")
+                session["uid"] = actor
+                return redirect(url_for("library"))
+            days = db.execute("SELECT days FROM retention").fetchone()["days"]
+            return render_template("join.html", agreed=agreed, days=days)
 
     @app.route("/consent/withdraw", methods=["GET", "POST"])
     @authenticated

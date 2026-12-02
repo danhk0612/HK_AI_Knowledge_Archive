@@ -14,15 +14,16 @@ def eligible(db, user_id):
     ).fetchone()
 
 
-def require_current_member(db, user_id):
-    source = eligible(db, user_id)
-    if not source:
-        raise Forbidden()
+class ConsentRequired(Forbidden):
+    pass
+
+
+def verify_membership(db, chat, user_id):
     setup = db.execute("SELECT chat_mode,selected_chat,installer_id,telegram_credentials FROM installation WHERE complete").fetchone()
     if setup and setup["chat_mode"] == "personal":
-        if not user_id == setup["installer_id"] == setup["selected_chat"] == source["chat"]:
+        if not user_id == setup["installer_id"] == setup["selected_chat"] == chat:
             raise Forbidden()
-        return bool(source["admin"])
+        return
     token = (unseal(setup["telegram_credentials"])["token"] if setup and setup["telegram_credentials"]
              else os.getenv("TELEGRAM_BOT_TOKEN"))
     if not token:
@@ -30,7 +31,7 @@ def require_current_member(db, user_id):
     try:
         response = requests.post(
             f"https://api.telegram.org/bot{token}/getChatMember",
-            json={"chat_id": source["chat"], "user_id": user_id},
+            json={"chat_id": chat, "user_id": user_id},
             timeout=(3, 5),
             allow_redirects=False,
         )
@@ -45,6 +46,16 @@ def require_current_member(db, user_id):
         raise Forbidden("그룹을 탈퇴했거나 그룹에서 제외되었습니다.")
     if status not in ("creator", "administrator", "member", "restricted"):
         raise ServiceUnavailable("그룹 가입 상태를 확인할 수 없습니다.")
+
+
+def require_current_member(db, user_id):
+    source = eligible(db, user_id)
+    if not source:
+        raise Forbidden()
+    verify_membership(db, source["chat"], user_id)
+    if not db.execute("SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1",
+                      (source["chat"],user_id)).fetchone():
+        raise ConsentRequired()
     return bool(source["admin"])
 
 

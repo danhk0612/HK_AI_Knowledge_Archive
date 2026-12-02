@@ -125,6 +125,7 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
 
     def test_departed_member_session(self):
         uid = 77
+        self.db.execute("INSERT INTO service_consent(chat,author,terms_version) VALUES(-7,77,1)")
         self.event(1, author=uid, body="가입 기록")
         admit(self.db, uid)
         with (
