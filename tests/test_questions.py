@@ -3,7 +3,10 @@ import json
 from unittest.mock import patch
 
 import test_archive
+from psycopg import sql
 
+from archive.consent import receive_event
+from archive.db import connect
 from archive.telegram import group_question, dispatch
 
 
@@ -11,8 +14,18 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
     def test_publication_uses_approved_source_versions(self):
         self.db.execute("INSERT INTO collection_consent VALUES(-7,2,1)")
         self.db.execute("""INSERT INTO message(chat,id,version,author,kind,body,deleted) VALUES
-            (-7,2,1,2,'text','자료 허용',false),(-7,3,2,2,'text','자료 수정',false),
-            (-7,4,1,2,'text','/ask 자료',false)""")
+            (-7,2,1,2,'text','자료 허용',false),(-7,3,2,2,'text','자료 수정',false)""")
+        schema = sql.Identifier(self.db.execute("SELECT current_schema() AS name").fetchone()["name"])
+        self.db.commit()
+        def cleanup():
+            self.db.rollback()
+            self.db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
+            self.db.commit()
+        self.addCleanup(cleanup)
+        self.db.execute(sql.SQL("SET search_path TO {},public").format(schema))
+        self.db.commit()
+        event = {"@type":"updateNewMessage", "message":{"id":4, "chat_id":-7, "date":1,
+                 "sender_id":{"user_id":2}, "content":{"@type":"messageText","text":{"text":"/ask 자료"}}}}
         def invoke(role, data):
             if role == "embedding":
                 return "fixture", {"data":[{"embedding":[0.1,0.2]}]}
@@ -22,9 +35,23 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertEqual(prompt["room_history"], [])
             return "fixture", {"choices":[{"message":{"content":"합성 응답"}}]}
         replies = []
-        with patch("archive.telegram.telegram_human_member", return_value=True):
-            for payload in ("-8/4/1", "-7/4/2", "-7/4/1"):
-                dispatch(self.db, payload, -7, "bot", {2}, ["2/1","3/1"], replies.append, invoke)
+        with connect() as listener, connect() as worker, patch("archive.telegram.telegram_human_member", return_value=True):
+            listener.autocommit = True
+            listener.execute("LISTEN telegram_question")
+            worker.execute(sql.SQL("SET search_path TO {},public").format(schema))
+            receive_event(self.db, event, -7, None)
+            self.assertFalse(list(listener.notifies(timeout=0.1)))
+            self.db.rollback()
+            self.assertFalse(list(listener.notifies(timeout=0.1)))
+            receive_event(self.db, event, -7, None)
+            self.db.commit()
+            notices = list(listener.notifies(timeout=1, stop_after=1))
+            self.assertEqual([n.payload for n in notices], ["-7/4/1"])
+            receive_event(self.db, event, -7, None)
+            self.db.commit()
+            self.assertFalse(list(listener.notifies(timeout=0.1)))
+            for payload in ("-8/4/1", "-7/4/2", notices[0].payload):
+                dispatch(worker, payload, -7, "bot", {2}, ["2/1","3/1"], replies.append, invoke)
         self.assertEqual(replies, [{"chat_id":-7,"text":"합성 응답\n출처 #2"}])
 
     def test_explicit_only(self):
