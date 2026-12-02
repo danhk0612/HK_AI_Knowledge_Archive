@@ -1,7 +1,7 @@
 import contextlib
 import json
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -12,6 +12,24 @@ from archive.web import app
 
 
 class Transfer(ArchiveFixture, unittest.TestCase):
+    def test_retention_boundary(self):
+        from archive.transfer import export_zip, import_zip
+        cutoff = self.db.execute("SELECT now() - interval '1 day' AS ts").fetchone()["ts"]
+        self.db.execute("INSERT INTO attachment_consent VALUES(-7,7,1)")
+        for mid, ts in ((2, cutoff - timedelta(microseconds=1)), (3, cutoff), (4, None)):
+            apply(self.db, -7, mid, 1, author=7, sent_at=ts, kind="document",
+                  files=[("sample", BytesIO(b"sample"))], root=self.root)
+        with export_zip(self.db, None, None, True, self.root) as previous:
+            self.db.execute("UPDATE retention SET days=1")
+            with export_zip(self.db, None, None, True, self.root) as current, ZipFile(current) as z:
+                self.assertEqual([r["id"] for r in json.loads(z.read("archive.json"))["messages"]], [3])
+                self.assertEqual(len(z.namelist()), 2)
+            self.db.execute("DELETE FROM message")
+            files_before = set(self.root.glob("*.blob"))
+            self.assertEqual(import_zip(self.db, previous, None, None, True, self.root), (1, 2))
+            self.assertEqual(self.db.execute("SELECT id FROM message").fetchall(), [{"id":3}])
+            self.assertEqual(len(set(self.root.glob("*.blob")) - files_before), 1)
+
     def test_filtered_roundtrip(self):
         with (app.test_client() as client,
               patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),

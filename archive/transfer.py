@@ -35,9 +35,19 @@ def source_chat(db):
     return row["chat"]
 
 
+def transfer_start(db, start):
+    cutoff = db.execute(
+        "SELECT now() - make_interval(days=>days) AS cutoff FROM retention FOR SHARE"
+    ).fetchone()["cutoff"]
+    if cutoff is None:
+        return start
+    return max(start, cutoff) if start else cutoff
+
+
 def export_zip(db, start, end, include_files, root=FILES):
     db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
     chat = source_chat(db)
+    start = transfer_start(db, start)
     stream = TemporaryFile()
     try:
         with ZipFile(stream, "w") as output:
@@ -70,6 +80,7 @@ def import_zip(db, stream, start, end, include_files, root=FILES):
     added = skipped = 0
     chat = source_chat(db)
     db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+    start = transfer_start(db, start)
     try:
         with ZipFile(stream) as archive:
             entries = archive.infolist()
