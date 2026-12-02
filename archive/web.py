@@ -1,9 +1,10 @@
 import os
 
-from flask import Flask, render_template
+from flask import Flask, redirect, render_template, session, url_for
 
 from archive.db import RECEIVER_LOCK, connect
 from archive.views import register
+from archive.setup import register_setup
 
 app = Flask(__name__)
 app.secret_key = os.environ["SESSION_KEY"]
@@ -30,6 +31,11 @@ def health():
 
 @app.get("/")
 def index():
+    if session.get("uid"):
+        return redirect(url_for("library"))
+    with connect() as db:
+        if db.execute("SELECT 1 FROM installation WHERE NOT complete AND (code_hash IS NOT NULL OR session_hash IS NOT NULL)").fetchone():
+            return redirect(url_for("setup"))
     return render_template(
         "index.html",
         oidc=all(
@@ -40,3 +46,4 @@ def index():
 
 
 register(app)
+register_setup(app)

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}초기 설치 · 지식 아카이브{% endblock %}
+{% block content %}
+<h1>초기 설치</h1>
+{% if owner %}
+<form method="post" class="editor">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <label class="field">수집할 Telegram 채팅
+    <select name="mode">
+      <option value="group" {% if mode == 'group' %}selected{% endif %}>비공개 그룹</option>
+      <option value="personal" {% if mode == 'personal' %}selected{% endif %}>나와 봇의 1:1 대화</option>
+    </select>
+  </label>
+  <button class="primary">채팅 유형 저장</button>
+</form>
+{% if mode %}<p role="status">채팅 유형을 저장했습니다.</p>{% endif %}
+{% else %}
+<form method="post" class="editor">
+  <label class="field">설치 명령에 표시된 일회용 코드<input type="password" name="code" required autocomplete="off"></label>
+  <button class="primary">설치 시작</button>
+</form>
+{% endif %}
+{% endblock %}

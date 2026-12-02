@@ -2,6 +2,13 @@
 한 Telegram 그룹의 지식을 보관하는 자체 호스팅 프로젝트다. 기본 설치에는 외부 서비스 자격 증명이 필요하지 않다. 실제 Telegram 수집 및 로그인은 승인된 비공개 그룹과 자격 증명을 설정한 후 사용한다.
 
 ## 설치
+Linux에서 새로 설치할 때 아래 명령이 DB 암호와 세션 키를 생성하고 서비스를 시작한다. 출력된 주소를 브라우저에서 열어 일회용 설치 코드를 입력한다. 설치 도중 코드를 분실하면 같은 Compose 프로젝트에서 `docker compose exec -T web python -m archive.setup`으로 다시 발급한다. 새 코드를 발급하면 이전 설치 화면의 권한은 만료된다. 이미 연결된 설치는 이 코드를 발급하지 않는다.
+
+```sh
+sh install.sh
+```
+
+### 수동 설치
 Docker Engine과 Compose v2 이상이 필요하다. 이 저장소를 checkout한 후 .env.example을 .env로 복사하고 POSTGRES_PASSWORD와 SESSION_KEY에 각각 독립적인 무작위 값을 설정한다. Linux에서는 생성 전에 umask 077을 적용한다. 각 값은 openssl rand -hex 32로 만들 수 있다.
 
 ```sh
