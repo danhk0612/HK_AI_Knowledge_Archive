@@ -34,7 +34,7 @@
 {% for key,label,minimum in [('total','전체 월 한도','0'),('monthly','역할 월 한도','0'),('bound','호출 최대 비용 예약액','0.000001')] %}
 <label class="field">{{ label }} (USD)<input required type="number" min="{{ minimum }}" step="any" name="{{ key }}"></label>{% endfor %}
 <div class="actions"><button>예산 설정 저장</button></div></form>
-<h2>비용 기록</h2>{% if usage %}<div class="table-wrap"><table><thead><tr><th>기간 (UTC)</th><th>역할</th><th>금액 (USD)</th><th>상태</th></tr></thead><tbody>
-{% for u in usage %}<tr><td>{{ u.period }}</td><td>{{ u.role }}</td><td>{{ u.amount }}</td><td>{{ '정산' if u.settled else '예약' }}</td></tr>{% endfor %}
+<h2>비용 기록</h2>{% if usage %}<div class="table-wrap"><table><thead><tr><th>기간 (UTC)</th><th>역할</th><th>연결 / 모델</th><th>보고된 토큰 합계</th><th>금액 (USD)</th><th>상태</th></tr></thead><tbody>
+{% for u in usage %}<tr><td>{{ u.period }}</td><td>{{ u.role }}</td><td>{{ u.gateway or '미기록' }} / {{ u.model or '미기록' }}</td><td>{{ u.tokens if u.tokens is not none else '미보고' }}</td><td>{{ u.amount }}</td><td>{{ '정산' if u.settled else '예약' }}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p>기록된 비용이 없습니다.</p>{% endif %}
 {% endblock %}

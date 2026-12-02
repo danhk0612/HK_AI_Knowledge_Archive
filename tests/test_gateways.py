@@ -38,9 +38,11 @@ class Gateways(ArchiveFixture, unittest.TestCase):
 
     def test_direct_chat_and_embedding(self):
         self.post.return_value.json.return_value = {
-            "choices": [{"message": {"content": "ok"}}]
+            "choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens":19}
         }
         call("summary", {"messages": [], "max_tokens": 12})
+        self.assertEqual(self.db.execute("SELECT gateway,model,total_tokens,settled FROM ai_usage").fetchone(),
+                         {"gateway":"openai","model":"fixture","total_tokens":19,"settled":False})
         args, kwargs = self.post.call_args
         self.assertEqual(args[0], "https://api.openai.com/v1/chat/completions")
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer direct-fixture")
@@ -80,12 +82,13 @@ class Gateways(ArchiveFixture, unittest.TestCase):
             call("summary", {})
         self.post.assert_not_called()
         self.assertIsNone(self.db.execute("SELECT id FROM ai_usage").fetchone())
-        self.post.return_value.json.return_value = {"usage": {"cost": "0.25"}}
+        self.post.return_value.json.return_value = {"usage": {"cost": "0.25", "total_tokens":23}}
         call("web_chat", {"messages": []})
         args, kwargs = self.post.call_args
         self.assertEqual(args[0], "https://openrouter.ai/api/v1/chat/completions")
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer router-fixture")
         self.assertTrue(kwargs["json"]["provider"]["zdr"])
+        self.assertEqual(self.db.execute("SELECT total_tokens FROM ai_usage").fetchone()["total_tokens"],23)
         self.assertTrue(
             self.db.execute("SELECT settled FROM ai_usage").fetchone()["settled"]
         )

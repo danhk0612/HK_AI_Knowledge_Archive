@@ -206,7 +206,9 @@ def register(app):
             total=g.db.execute("SELECT monthly_usd FROM ai_limit").fetchone(),
             users=g.db.execute("SELECT * FROM member ORDER BY id").fetchall(),
             usage=g.db.execute(
-                "SELECT period,role,sum(amount) amount,settled FROM ai_usage GROUP BY period,role,settled ORDER BY period DESC"
+                """SELECT period,role,gateway,model,sum(amount) amount,settled,sum(total_tokens) tokens
+                   FROM ai_usage GROUP BY period,role,gateway,model,settled
+                   ORDER BY period DESC,role,gateway,model,settled"""
             ).fetchall(),
         )
 

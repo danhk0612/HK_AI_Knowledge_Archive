@@ -32,8 +32,8 @@ def reserve(db, role):
     ):
         raise Unavailable("이번 달 예산 한도에 도달했습니다.")
     entry = db.execute(
-        "INSERT INTO ai_usage(role,period,amount) VALUES (%s,%s,%s) RETURNING id",
-        (role, period, bound),
+        "INSERT INTO ai_usage(role,period,amount,gateway,model) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+        (role, period, bound, policy["gateway"], policy["model"]),
     ).fetchone()["id"]
     return policy, entry
 
@@ -74,11 +74,14 @@ def call(role, payload):
         if gateway == "openai":
             # OpenAI reports tokens, not the billed USD amount. Keep the reservation.
             result["data" if role == "embedding" else "choices"][0]
-            model = policy["model"]
-            return (f"openai-direct:{model}" if role == "embedding" else model), result
-        cost = Decimal(str(result["usage"]["cost"]))
-        if not cost.is_finite() or cost < 0:
-            raise ValueError()
+            cost = None
+        else:
+            cost = Decimal(str(result["usage"]["cost"]))
+            if not cost.is_finite() or cost < 0:
+                raise ValueError()
+        tokens = (result.get("usage") or {}).get("total_tokens")
+        if type(tokens) is not int or not 0 <= tokens < 2**63:
+            tokens = None
     except (
         requests.RequestException,
         ValueError,
@@ -93,13 +96,15 @@ def call(role, payload):
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(897665)")
         db.execute(
-            "UPDATE ai_usage SET amount=%s,settled=true WHERE id=%s", (cost, entry)
+            "UPDATE ai_usage SET total_tokens=%s,amount=coalesce(%s,amount),settled=%s WHERE id=%s",
+            (tokens, cost, cost is not None, entry),
         )
-        if cost > policy["request_usd"]:
+        if cost is not None and cost > policy["request_usd"]:
             db.execute("UPDATE ai_limit SET monthly_usd=0")
-    if cost > policy["request_usd"]:
+    if cost is not None and cost > policy["request_usd"]:
         raise Unavailable("승인된 호출 상한을 초과해 이후 호출을 중단했습니다.")
-    return policy["model"], result
+    model = policy["model"]
+    return (f"openai-direct:{model}" if gateway == "openai" and role == "embedding" else model), result
 
 
 def embed(text, invoke=call):
