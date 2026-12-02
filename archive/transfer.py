@@ -104,9 +104,20 @@ def add_record(db, archive, chat, row, ts, include_files, root):
     if not db.execute(f"SELECT 1 FROM {table} WHERE chat=%s AND author=%s AND command_id<%s",
                       (chat,author,mid)).fetchone():
         return False
-    if db.execute("SELECT 1 FROM message WHERE chat=%s AND id=%s", (chat,mid)).fetchone():
-        return False
     files = row["files"] if include_files else []
+    existing = db.execute(
+        """SELECT author,version,sent_at,kind,body,metadata,file_status,deleted,
+                  EXISTS (SELECT 1 FROM attachment a WHERE a.chat=m.chat AND a.id=m.id) AS has_files
+           FROM message m WHERE chat=%s AND id=%s""", (chat, mid),
+    ).fetchone()
+    if existing:
+        if (not files or existing["deleted"] or existing["has_files"]
+                or existing["file_status"] != "unavailable" or existing["sent_at"] != ts
+                or any(existing[k] != row[k] for k in ("author", "version", "kind", "body", "metadata"))):
+            return False
+        # Filling missing bytes changes the input to summaries and embeddings.
+        # Use the normal update path to invalidate any derived records.
+        version += 1
     if files and row["kind"] == "text":
         raise ValueError
     with ExitStack() as opened:

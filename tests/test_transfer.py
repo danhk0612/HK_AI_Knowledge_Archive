@@ -33,6 +33,13 @@ class Transfer(ArchiveFixture, unittest.TestCase):
                 self.assertEqual([r["id"] for r in json.loads(z.read("archive.json"))["messages"]],[12])
             self.db.execute("DELETE FROM attachment WHERE id=12")
             self.db.execute("DELETE FROM message WHERE id=12")
+            self.assertEqual(import_zip(self.db,BytesIO(payload),None,None,False,self.root),(1,0))
+            self.assertIsNone(self.db.execute("SELECT 1 FROM attachment WHERE id=12").fetchone())
+            self.assertEqual(self.db.execute("SELECT file_status FROM message WHERE id=12").fetchone()["file_status"],
+                             "unavailable")
+            self.db.execute("UPDATE message SET body='최신 본문' WHERE id=12")
+            self.assertEqual(import_zip(self.db,BytesIO(payload),None,None,True,self.root),(0,1))
+            self.db.execute("UPDATE message SET body='원문' WHERE id=12")
             form["action"]="import"
             with patch("archive.views.import_zip",lambda *args: import_zip(*args,root=self.root)):
                 for _ in range(2):
