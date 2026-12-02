@@ -111,27 +111,7 @@ services:
       - files:/files:ro
     command: ["python","-m","archive.daily"]
     restart: unless-stopped
-  backup:
-    image: pgvector/pgvector:0.8.1-pg17@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
-    depends_on:
-      web:
-        condition: service_healthy
-    environment:
-      PGHOST: /var/run/postgresql
-      PGDATABASE: archive
-      PGUSER: postgres
-      PGPASSWORD: ${POSTGRES_PASSWORD}
-      TZ: ${TZ:-UTC}
-      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-90}
-      BACKUP_HOUR: ${BACKUP_HOUR:-03}
-    volumes:
-      - socket:/var/run/postgresql
-      - files:/files
-      - ${BACKUP_VOLUME:-backups}:/backups
-      - ./private/backup-public:/backup-public:ro
-      - ./ops:/ops:ro
-    entrypoint: ["sh","/ops/daily.sh"]
-    restart: unless-stopped
+
 volumes:
   telegram_state:
     external: ${TELEGRAM_VOLUMES_EXTERNAL:-false}
@@ -139,7 +119,6 @@ volumes:
   telegram_key:
     external: ${TELEGRAM_VOLUMES_EXTERNAL:-false}
     name: ${TELEGRAM_KEY_VOLUME:-${COMPOSE_PROJECT_NAME}_telegram_key}
-  backups:
   socket:
   database:
   files:

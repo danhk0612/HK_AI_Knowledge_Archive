@@ -21,6 +21,7 @@ from archive.ai import Unavailable, answer
 from archive.db import connect
 from archive.lifecycle import FILES, withdraw
 from archive.topics import change_topic
+from archive.transfer import export_zip, import_zip, date_range
 
 
 def register(app):
@@ -120,8 +121,18 @@ def register(app):
             abort(403)
         if request.method == "POST":
             form = request.form
-            if form.get("action") == "backup":
-                g.db.execute("INSERT INTO backup_request DEFAULT VALUES")
+            if form.get("action") in ("export", "import"):
+                start, end = date_range(form)
+                files = form.get("attachments") == "yes"
+                if form["action"] == "export":
+                    stream = export_zip(g.db, start, end, files)
+                    return send_file(stream, as_attachment=True, download_name="archive.zip",
+                                     mimetype="application/zip", conditional=False)
+                upload = request.files.get("archive")
+                if not upload:
+                    abort(400)
+                added, skipped = import_zip(g.db, upload.stream, start, end, files)
+                session["transfer_result"] = {"added": added, "skipped": skipped}
                 return redirect(url_for("admin"))
             if form.get("action") == "retention":
                 days = form.get("days", "").strip()
@@ -165,9 +176,7 @@ def register(app):
             return redirect(url_for("admin"))
         return render_template(
             "admin.html",
-            backups=g.db.execute(
-                "SELECT * FROM backup_request ORDER BY id DESC LIMIT 5"
-            ).fetchall(),
+            transfer_result=session.pop("transfer_result", None),
             policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
             total=g.db.execute("SELECT monthly_usd FROM ai_limit").fetchone(),
             users=g.db.execute("SELECT * FROM member ORDER BY id").fetchall(),
