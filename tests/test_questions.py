@@ -1,12 +1,32 @@
 import unittest
+import json
 from unittest.mock import patch
 
 import test_archive
 
-from archive.telegram import group_question
+from archive.telegram import group_question, dispatch
 
 
 class Questions(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_publication_uses_approved_source_versions(self):
+        self.db.execute("INSERT INTO collection_consent VALUES(-7,2,1)")
+        self.db.execute("""INSERT INTO message(chat,id,version,author,kind,body,deleted) VALUES
+            (-7,2,1,2,'text','자료 허용',false),(-7,3,2,2,'text','자료 수정',false),
+            (-7,4,1,2,'text','/ask 자료',false)""")
+        def invoke(role, data):
+            if role == "embedding":
+                return "fixture", {"data":[{"embedding":[0.1,0.2]}]}
+            self.assertEqual(role, "telegram_chat")
+            prompt = json.loads(data["messages"][-1]["content"])
+            self.assertEqual(prompt["sources"], [{"id":2,"text":"자료 허용"}])
+            self.assertEqual(prompt["room_history"], [])
+            return "fixture", {"choices":[{"message":{"content":"합성 응답"}}]}
+        replies = []
+        with patch("archive.telegram.telegram_human_member", return_value=True):
+            for payload in ("-8/4/1", "-7/4/2", "-7/4/1"):
+                dispatch(self.db, payload, -7, "bot", {2}, ["2/1","3/1"], replies.append, invoke)
+        self.assertEqual(replies, [{"chat_id":-7,"text":"합성 응답\n출처 #2"}])
+
     def test_explicit_only(self):
         msg = {"chat": {"id": -7}, "from": {"id": 2, "is_bot": False}, "text": "안녕"}
         self.assertIsNone(group_question(self.db, msg, "bot", {2}))

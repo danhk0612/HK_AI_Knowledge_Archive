@@ -89,7 +89,11 @@ def receive_event(db, event, chat, send):
         msg = event["message"]
         if msg["chat_id"] == chat:
             if msg["content"]["@type"] == "messageText":
-                group_text(db, msg, new=True)
+                if group_text(db, msg, new=True) and not msg.get("edit_date"):
+                    command = msg["content"]["text"]["text"].split(maxsplit=1)
+                    if len(command) == 2 and command[0].lower().split("@", 1)[0] == "/ask":
+                        db.execute("SELECT pg_notify('telegram_question', %s)",
+                                   (f"{chat}/{msg['id']}/{msg['date']}",))
             else:
                 queue_file(db, msg, send, new=True)
     elif kind == "updateMessageContent" and event["chat_id"] == chat:

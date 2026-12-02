@@ -11,3 +11,5 @@ services:
       network: host
   analysis:
     network_mode: host
+  telegram-questions:
+    network_mode: host

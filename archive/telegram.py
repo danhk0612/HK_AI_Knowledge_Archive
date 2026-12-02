@@ -1,10 +1,16 @@
-"""Evaluate explicit questions for the selected group without opening a Telegram connection."""
+"""Answer explicit questions from the selected Telegram group."""
 
-from archive.ai import answer, call
+import os
+
+import requests
+
+from archive.ai import Unavailable, answer, call
 from archive.consent_files import eligible_source
+from archive.consent import telegram_human_member
+from archive.db import connect
 
 
-def group_question(db, message, bot_username, approved_authors, invoke=call):
+def group_question(db, message, bot_username, approved_authors, invoke=call, *, source_versions=None):
     if "@type" in message:
         if message["@type"] != "updateNewMessage":
             return None
@@ -31,7 +37,63 @@ def group_question(db, message, bot_username, approved_authors, invoke=call):
         or not db.execute("SELECT 1 FROM connection WHERE chat=%s", (chat,)).fetchone()
     ):
         return None
-    body, ids = answer(db, parts[1][:4000], invoke, role="telegram_chat")
+    body, ids = answer(db, parts[1][:4000], invoke, role="telegram_chat", source_versions=source_versions)
     if ids:
         body += "\n출처 " + ", ".join(f"#{mid}" for mid in ids)
     return {"chat_id": chat, "text": body}
+
+
+def dispatch(db, payload, chat, username, authors, sources, post, invoke=call):
+    source_chat, mid, version = map(int, payload.split("/"))
+    if source_chat != chat or not sources:
+        return
+    query = """SELECT m.author,m.body FROM message m JOIN connection USING(chat)
+               JOIN collection_consent c USING(chat,author)
+               WHERE m.chat=%s AND m.id=%s AND m.version=%s AND NOT m.deleted AND m.id>c.command_id"""
+    key = (chat, mid, version)
+    row = db.execute(query, key).fetchone()
+    if not row or row["author"] not in authors or not telegram_human_member(chat, row["author"]):
+        return
+    message = {"chat":{"id":chat}, "from":{"id":row["author"],"is_bot":False}, "text":row["body"]}
+    reply = group_question(db, message, username, authors, invoke, source_versions=sources)
+    if reply and db.execute(query, key).fetchone():
+        post(reply)
+
+
+def run():
+    chat = int(os.environ["TELEGRAM_CHAT_ID"])
+    authors = {int(value) for value in os.environ["TELEGRAM_ASK_AUTHORS"].split(",") if value.strip()}
+    sources = os.environ["TELEGRAM_ASK_SOURCES"].split()
+    if not authors or not sources:
+        raise SystemExit("질문 작성자와 외부 전송을 승인한 원문 버전을 설정하세요.")
+    api = "https://api.telegram.org/bot" + os.environ["TELEGRAM_BOT_TOKEN"]
+    def request(method, data):
+        response = requests.post(f"{api}/{method}", json=data, timeout=(3, 8), allow_redirects=False)
+        if response.status_code != 200 or not response.json().get("ok"):
+            raise Unavailable("Telegram 요청을 완료하지 못했습니다.")
+        return response.json()["result"]
+    def publish(reply):
+        info = request("getChat", {"chat_id":chat})
+        if (info.get("id") == chat and info.get("type") in ("group", "supergroup")
+                and not info.get("username") and not info.get("active_usernames")):
+            request("sendMessage", reply)
+
+    with connect() as listener:
+        listener.autocommit = True
+        if not listener.execute("SELECT pg_try_advisory_lock(897668) AS ok").fetchone()["ok"]:
+            raise SystemExit("Telegram 질문 처리기가 이미 실행 중입니다.")
+        username = request("getMe", {})["username"]
+        listener.execute("LISTEN telegram_question")
+        for notice in listener.notifies():
+            try:
+                with connect() as db:
+                    dispatch(db, notice.payload, chat, username, authors, sources, publish)
+            except (Unavailable, requests.RequestException):
+                print("Telegram 질문 처리를 완료하지 못했습니다.", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        run()
+    except requests.RequestException:
+        raise SystemExit("Telegram 연결을 확인하세요.") from None

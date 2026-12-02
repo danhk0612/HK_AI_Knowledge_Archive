@@ -107,17 +107,18 @@ def embed(text, invoke=call):
     return model, json.dumps(result["data"][0]["embedding"], allow_nan=False)
 
 
-def answer(db, question, invoke=call, *, role="web_chat", history=()):
+def answer(db, question, invoke=call, *, role="web_chat", history=(), source_versions=None):
     model, vector = embed(question, invoke)
     rows = db.execute(
         """SELECT m.id,concat_ws(E'\\n',m.body,c.summary) body,m.version FROM message m LEFT JOIN classification c USING(chat,id)
-        WHERE NOT deleted AND (m.body<>'' OR c.summary IS NOT NULL) AND (strpos(lower(concat_ws(' ',m.body,c.summary)),lower(%s))>0 OR
+        WHERE NOT deleted AND (%s::text[] IS NULL OR concat(m.id,'/',m.version)=ANY(%s::text[]))
+        AND (m.body<>'' OR c.summary IS NOT NULL) AND (strpos(lower(concat_ws(' ',m.body,c.summary)),lower(%s))>0 OR
         (c.model=%s AND vector_dims(c.embedding)=vector_dims(%s::vector) AND
          CASE WHEN vector_dims(c.embedding)=vector_dims(%s::vector) THEN c.embedding <=> %s::vector END < 0.4))
         ORDER BY (strpos(lower(concat_ws(' ',m.body,c.summary)),lower(%s))>0) DESC,
         CASE WHEN c.model=%s AND vector_dims(c.embedding)=vector_dims(%s::vector) THEN c.embedding <=> %s::vector END
         LIMIT 5""",
-        (question, model, vector, vector, vector, question, model, vector, vector),
+        (source_versions, source_versions, question, model, vector, vector, vector, question, model, vector, vector),
     ).fetchall()
     if not rows:
         return "근거를 찾지 못했습니다.", []

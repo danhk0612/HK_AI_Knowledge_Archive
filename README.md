@@ -25,7 +25,11 @@ curl -f http://127.0.0.1:18473/health
 
 OpenRouter도 기본 비활성이다. 운영 승인 후에만 관리 화면에서 역할별 모델·허용 Provider·월간 한도·호출 예약액을 설정하고 키와 ENABLE_OPENROUTER를 설정한다. 분석 워커는 docker compose --profile analysis up -d --build로 실행한다. DAILY_HOUR 기본값은 02시, TZ 미설정 시 UTC다. 미확정 호출 결과는 예약 상태를 유지한다. 모델이나 Provider로 자동 재시도하지 않는다. 웹에 붙여넣은 대화는 원본 색인으로 보내지 않는다.
 
+### Telegram 공개 질문
+
+Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegram-questions` 프로필에서 처리한다. 시험 운영자는 질문을 외부 AI로 보내는 데 동의한 작성자 ID를 `TELEGRAM_ASK_AUTHORS`에 쉼표로, 외부 전송을 승인한 원문을 `TELEGRAM_ASK_SOURCES`에 공백으로 구분한 `메시지ID/버전`으로 설정한다. 두 값과 embedding·telegram_chat 역할의 모델 및 예산이 필요하다. 수집 동의 뒤 새로 작성한 질문만 처리하며, 수정된 근거는 새 버전을 승인해야 다시 사용된다. 처리기 중단 중의 질문은 재생하지 않는다. 설정 후 `docker compose --profile telegram-questions up -d --build telegram-questions`로 시작한다.
 ### OpenAI 공식 API 직접 연결
+
 승인된 시험을 시작할 때 서버의 .env에 OPENAI_API_KEY와 ENABLE_OPENAI=1을 설정하고 사용하는 web 및 analysis 컨테이너를 재생성한다. 관리자 화면에서 역할마다 ‘OpenAI 공식 API’와 해당 역할을 지원하는 OpenAI 모델 ID를 선택한다. 기본 연결은 OpenRouter다. 직접 연결의 채팅 요청은 store=false로 보내며 데이터 보관 조건은 OpenAI 프로젝트 설정과 약관을 확인한다.
 
 직접 연결에서는 응답에 실제 청구액이 없어 성공한 호출도 설정한 호출 예약액 전체를 월간 예산에서 예약 상태로 유지한다. 예약액은 청구액 추정치로 정산하지 않는다. 입력·출력 한도를 고려해 예약액을 설정한다. 임베딩 연결을 바꾸면 새 임베딩과 기존 색인이 분리되므로 기존 자료의 의미 검색에는 재색인이 필요하다.

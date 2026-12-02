@@ -114,6 +114,30 @@ services:
     command: ["python","-m","archive.daily"]
     restart: unless-stopped
 
+  telegram-questions:
+    profiles: ["telegram-questions"]
+    build: .
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      PGHOST: /var/run/postgresql
+      PGDATABASE: archive
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      ENABLE_OPENAI: ${ENABLE_OPENAI:-0}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ENABLE_OPENROUTER: ${ENABLE_OPENROUTER:-0}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ASK_AUTHORS: ${TELEGRAM_ASK_AUTHORS:-}
+      TELEGRAM_ASK_SOURCES: ${TELEGRAM_ASK_SOURCES:-}
+    volumes:
+      - socket:/var/run/postgresql
+    command: ["python","-m","archive.telegram"]
+    restart: unless-stopped
+
 volumes:
   telegram_state:
     external: ${TELEGRAM_VOLUMES_EXTERNAL:-false}
