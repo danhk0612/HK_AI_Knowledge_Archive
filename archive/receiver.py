@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import signal
+import shutil
 import time
 from pathlib import Path
 
@@ -14,13 +15,40 @@ from archive.db import RECEIVER_LOCK, connect
 from archive.credentials import telegram_settings
 
 
+def reset_tdlib_session(revision, state=Path("/state"), keys=Path("/key")):
+    marker = keys / "session-revision"
+    previous = int(marker.read_text()) if marker.exists() else 0
+    if revision == previous:
+        return
+    for name in ("db","files"):
+        path = state / name
+        if path.exists():
+            shutil.rmtree(path)
+    (keys / "database-key").unlink(missing_ok=True)
+    temporary = keys / "session-revision.tmp"
+    temporary.write_text(str(revision))
+    temporary.replace(marker)
+
+
 def run():
-    while True:
-        with connect() as db:
-            settings = telegram_settings(db)
-        if settings:
-            break
-        time.sleep(5)
+    with connect() as guard:
+        guard.autocommit = True
+        while True:
+            with connect() as db:
+                state = db.execute("SELECT receiver_revision,session_revision FROM installation FOR SHARE").fetchone()
+                settings = telegram_settings(db)
+            if settings or state["session_revision"]:
+                if not guard.execute("SELECT pg_try_advisory_lock(%s) AS acquired",(RECEIVER_LOCK,)).fetchone()["acquired"]:
+                    raise RuntimeError("다른 수신기가 실행 중입니다.")
+                reset_tdlib_session(state["session_revision"])
+                if settings:
+                    run_configured(settings,state["receiver_revision"])
+                    return
+                guard.execute("SELECT pg_advisory_unlock(%s)",(RECEIVER_LOCK,))
+            time.sleep(5)
+
+
+def run_configured(settings,revision):
     chat, token = settings["chat"], settings["token"]
     os.environ["TELEGRAM_BOT_TOKEN"] = token
     response = requests.post(
@@ -36,18 +64,16 @@ def run():
     if not valid or info.get("id") != chat:
         raise RuntimeError("설치 시 승인한 Telegram 대화를 확인할 수 없습니다.")
 
-    with connect() as guard:
-        guard.autocommit = True
-        if not guard.execute("SELECT pg_try_advisory_lock(%s) AS acquired", (RECEIVER_LOCK,)).fetchone()["acquired"]:
-            raise RuntimeError("다른 수신기가 실행 중입니다.")
-        with connect() as db:
-            db.execute("INSERT INTO connection VALUES(true,%s) ON CONFLICT DO NOTHING", (chat,))
-            if db.execute("SELECT chat FROM connection").fetchone()["chat"] != chat:
-                raise RuntimeError("설정된 그룹이 기존 연결과 다릅니다.")
-        listen(chat, token, settings["api_id"], settings["api_hash"])
+    with connect() as db:
+        if db.execute("SELECT receiver_revision FROM installation FOR SHARE").fetchone()["receiver_revision"] != revision:
+            return
+        db.execute("INSERT INTO connection VALUES(true,%s) ON CONFLICT DO NOTHING",(chat,))
+        if db.execute("SELECT chat FROM connection").fetchone()["chat"] != chat:
+            raise RuntimeError("설정된 대화가 기존 연결과 다릅니다.")
+    listen(chat,token,settings["api_id"],settings["api_hash"],revision)
 
 
-def listen(chat, token, api_id, api_hash):
+def listen(chat, token, api_id, api_hash,revision):
     os.umask(0o077)
     key_path = Path("/key/database-key")
     if not key_path.exists():
@@ -67,21 +93,35 @@ def listen(chat, token, api_id, api_hash):
         request = {"@type": method, "@extra": method, **params}
         tdjson.td_send(client, json.dumps(request).encode())
 
+    closing = False
     def close(*_):
-        send("close")
+        nonlocal closing
+        if not closing:
+            closing = True
+            send("close")
 
     signal.signal(signal.SIGTERM, close)
     signal.signal(signal.SIGINT, close)
     send("getOption", name="version")
     ready = False
     pending = []
+    next_check = time.monotonic()
     while True:
+        if not closing and time.monotonic() >= next_check:
+            with connect() as db:
+                if db.execute("SELECT receiver_revision FROM installation").fetchone()["receiver_revision"] != revision:
+                    close()
+            next_check = time.monotonic()+5
         raw = tdjson.td_receive(1.0)
         if not raw:
             continue
         event = json.loads(raw)
         kind = event["@type"]
         extra = event.get("@extra")
+        if closing:
+            if kind == "updateAuthorizationState" and event["authorization_state"]["@type"] == "authorizationStateClosed":
+                return
+            continue
         if kind == "updateAuthorizationState":
             state = event["authorization_state"]["@type"]
             if state == "authorizationStateWaitTdlibParameters":
@@ -106,6 +146,9 @@ def listen(chat, token, api_id, api_hash):
             send("getChat", chat_id=chat)
         elif kind == "chat" and extra == "getChat" and event["id"] == chat:
             with connect() as db:
+                if db.execute("SELECT receiver_revision FROM installation FOR SHARE").fetchone()["receiver_revision"] != revision:
+                    close()
+                    continue
                 for update in pending:
                     receive_event(db, update, chat, send)
                 for row in db.execute(
@@ -119,6 +162,9 @@ def listen(chat, token, api_id, api_hash):
               or (kind == "ok" and isinstance(extra, dict) and extra.get("retry_file_chat") == chat)):
             if ready:
                 with connect() as db:
+                    if db.execute("SELECT receiver_revision FROM installation FOR SHARE").fetchone()["receiver_revision"] != revision:
+                        close()
+                        continue
                     receive_event(db, event, chat, send)
             elif event.get("chat_id", event.get("message", {}).get("chat_id")) == chat:
                 pending.append(event)

@@ -1,14 +1,21 @@
 {% extends "base.html" %}
-{% block title %}날짜별 정리 · 지식 아카이브{% endblock %}
+{% block title %}전체 채팅 · 지식 아카이브{% endblock %}
 {% block content %}
-<h1>날짜별 정리</h1>
-{% if discussions %}<h2>주제별 AI 요약</h2>
-{% for d in discussions %}<section class="paper"><h3>{{ d.day }} · {{ d.name }}</h3><p class="reading">{{ d.summary }}</p>
-{% for mid in d.sources %}<a href="/source/{{ mid }}">원문 #{{ mid }}</a> {% endfor %}</section>{% endfor %}{% endif %}
-{% for day,items in days %}<section><h2>{{ day }}</h2>
-{% for label,group in items|groupby('topic') %}<h3>{{ label }}</h3><div class="catalogue">
-{% for r in group %}<article class="result"><a href="/source/{{ r.id }}">{% if r.summary %}AI 요약 · {% endif %}{{ r.summary or r.body or r.kind }}</a>
-<span class="meta">원문 #{{ r.id }}</span>{% if r.sent_at %}<time datetime="{{ r.sent_at.isoformat() }}">{{ r.sent_at.strftime('%H:%M %Z') }}</time>{% endif %}</article>{% endfor %}
-</div>{% endfor %}</section>{% else %}<p>이 페이지에 원문 자료가 없습니다.</p>{% endfor %}
+<h1>전체 채팅</h1>
+<p><a href="{{ url_for('summaries') }}">날짜별 요약 보기</a></p>
+<form method="get" role="search">
+<div class="search"><label class="field">본문·파일명<input type="search" name="q" value="{{ filters.q }}"></label><button class="primary">검색</button></div>
+<div class="filters">
+<label class="field">작성자<select name="author"><option value="">전체</option>{% for a in authors %}<option value="{{ a.author }}" {% if filters.author==a.author|string %}selected{% endif %}>{{ a.name or '회원' }} #{{ a.author }}</option>{% endfor %}</select></label>
+<label class="field">유형<select name="kind"><option value="">전체</option>{% for k in kinds %}<option {% if filters.kind==k.kind %}selected{% endif %}>{{ k.kind }}</option>{% endfor %}</select></label>
+<label class="field">시작일<input name="start" type="date" value="{{ filters.start }}"></label><label class="field">종료일<input name="end" type="date" value="{{ filters.end }}"></label>
+<label class="field">정렬<select name="sort">{% for k,label in [('new','최신순'),('old','오래된순'),('author','작성자순')] %}<option value="{{ k }}" {% if sort==k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label class="field">페이지당 표시<select name="size">{% for n in (25,50,100,200) %}<option value="{{ n }}" {% if size==n %}selected{% endif %}>{{ n }}건</option>{% endfor %}</select></label></div>
+{% if filters %}<a href="{{ url_for('timeline') }}">조건 초기화</a>{% endif %}</form>
+<p>검색 결과 {{ count }}건 · {{ page }} / {{ pages }}페이지</p>
+<div class="table-wrap"><table><thead><tr><th>작성 시각</th><th>작성자</th><th>내용·첨부</th><th>유형</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.sent_at.strftime('%Y.%m.%d %H:%M') if r.sent_at else '날짜 미상' }}</td><td>{{ r.name or r.author or '미상' }}</td>
+<td><a href="/source/{{ r.id }}">{{ r.body or r.files|join(', ') or ('원문 #' ~ r.id) }}</a>{% if r.body and r.files %}<br><small>{{ r.files|join(', ') }}</small>{% endif %}</td><td>{{ r.kind or '미상' }}</td></tr>
+{% else %}<tr><td colspan="4">조건에 맞는 채팅이 없습니다.</td></tr>{% endfor %}</tbody></table></div>
 {% include "list_pages.html" %}
 {% endblock %}

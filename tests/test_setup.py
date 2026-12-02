@@ -90,6 +90,41 @@ class Setup(ArchiveFixture, unittest.TestCase):
             self.assertEqual(self.db.execute("SELECT author FROM service_consent").fetchone()["author"],9)
             self.assertEqual(browser.get("/login?purpose=setup").status_code,403)
 
+    def test_reconnect_without_erasing_sources(self):
+        self.event(1,author=9,body="기존 자료")
+        self.db.execute("INSERT INTO member VALUES(9,true)")
+        self.db.execute("UPDATE installation SET complete=true")
+        isolated=Flask("archive.web")
+        isolated.secret_key="fixture"
+        register(isolated)
+        browser=isolated.test_client()
+        with browser.session_transaction() as session:
+            session.update(uid=9,csrf="fixture")
+        form={"action":"bot_update","csrf":"fixture","token":"123:new","api_id":"42","api_hash":"ab"*16}
+        def api(token,method,**params):
+            return {"getMe":{"is_bot":True,"id":123,"username":"new_bot"},
+                    "getChat":{"type":"group","id":-7},"getChatMember":{"status":"administrator"}}[method]
+        with (patch.dict("os.environ",ARCHIVE_SETTINGS_KEY="ab"*32),
+              patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member",return_value=True),
+              patch("archive.setup.telegram",api),patch("archive.views.telegram",api),
+              patch("archive.views.OAuth") as oauth):
+            oauth_client=oauth.return_value.register.return_value
+            oauth_client.authorize_redirect.return_value="login"
+            self.assertEqual(browser.post("/admin",data=form).status_code,302)
+            state=self.db.execute("SELECT * FROM installation").fetchone()
+            self.assertEqual(unseal(state["telegram_credentials"])["token"],"123:new")
+            self.assertEqual(state["selected_chat"],-7)
+            form={"action":"oidc_update","csrf":"fixture","client_id":"123","client_secret":"new",
+                  "redirect_uri":"https://example.test/callback"}
+            for who,status in ((8,403),(9,302)):
+                self.assertEqual(browser.post("/admin",data=form).status_code,200)
+                self.assertIsNone(self.db.execute("SELECT oidc_credentials FROM installation").fetchone()["oidc_credentials"])
+                oauth_client.authorize_access_token.return_value={"userinfo":{"id":who}}
+                self.assertEqual(browser.get("/callback").status_code,status)
+            self.assertEqual(unseal(self.db.execute("SELECT oidc_credentials FROM installation").fetchone()["oidc_credentials"])["client_secret"],"new")
+            self.assertEqual(self.db.execute("SELECT body FROM message").fetchone()["body"],"기존 자료")
+
     def test_install_owner_and_resume(self):
         self.assertIsNone(issue_code(self.db))
         self.db.execute("DELETE FROM connection")

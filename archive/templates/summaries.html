@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}날짜별 요약 · 지식 아카이브{% endblock %}
+{% block content %}
+<h1>날짜별 요약</h1>
+{% if discussions %}<h2>주제별 AI 요약</h2>
+{% for d in discussions %}<section class="paper"><h3>{{ d.day }} · {{ d.name }}</h3><p class="reading">{{ d.summary }}</p>
+{% for mid in d.sources %}<a href="/source/{{ mid }}">원문 #{{ mid }}</a> {% endfor %}</section>{% endfor %}{% endif %}
+{% for day,items in days %}<section><h2>{{ day }}</h2>
+{% for label,group in items|groupby('topic') %}<h3>{{ label }}</h3><div class="catalogue">
+{% for r in group %}<article class="result"><a href="/source/{{ r.id }}">{% if r.summary %}AI 요약 · {% endif %}{{ r.summary or r.body or r.kind }}</a>
+<span class="meta">원문 #{{ r.id }}</span>{% if r.sent_at %}<time datetime="{{ r.sent_at.isoformat() }}">{{ r.sent_at.strftime('%H:%M %Z') }}</time>{% endif %}</article>{% endfor %}
+</div>{% endfor %}</section>{% else %}<p>이 페이지에 원문 자료가 없습니다.</p>{% endfor %}
+{% include "list_pages.html" %}
+{% endblock %}

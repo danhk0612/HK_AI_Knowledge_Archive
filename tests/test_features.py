@@ -82,7 +82,7 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
               patch("archive.views.require_current_member")):
             with client.session_transaction() as session:
                 session["uid"] = 71
-            for path, last_page in (("/library?q=fixture", 3), ("/timeline", 2)):
+            for path, last_page in (("/library?q=fixture", 3), ("/timeline?size=200", 2)):
                 for page in range(1, last_page + 1):
                     response = client.get(path)
                     self.assertEqual(response.status_code, 200)
@@ -252,6 +252,46 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertEqual(client.post("/logout",data={"csrf":"wrong"}).status_code,403)
             self.assertEqual(client.post("/logout",data={"csrf":"fixture"}).status_code,302)
             self.assertEqual(client.get("/library").status_code,401)
+
+    def test_all_chats_list(self):
+        for mid,kind in ((1,"text"),(2,"document"),(3,"text")):
+            apply(self.db,-7,mid,1,author=71,body="회의록",kind=kind,sent_at=f"2026-11-0{mid}")
+        admit(self.db,71)
+        with (app.test_client() as client,patch("archive.views.connect",lambda: contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            with client.session_transaction() as session:
+                session.update(uid=71,csrf="test")
+            doc=client.get("/timeline?q=회의&kind=document&author=71&start=2026-11-01&end=2026-11-02")
+            self.assertIn("검색 결과 1건",doc.get_data(as_text=True))
+            self.assertIn('href="/source/2"',doc.get_data(as_text=True))
+            oldest=client.get("/timeline?sort=old").get_data(as_text=True)
+            self.assertLess(oldest.index('href="/source/1"'),oldest.index('href="/source/3"'))
+            self.assertEqual(client.get("/timeline?sort=bad").status_code,400)
+
+    def test_admin_factory_reset(self):
+        self.event(1,author=71,body="fixture")
+        self.db.execute("INSERT INTO member VALUES(71,true),(72,false)")
+        self.db.execute("UPDATE installation SET complete=true")
+        clients=[app.test_client(),app.test_client()]
+        for uid,c in zip((71,72),clients):
+            with c.session_transaction() as session:
+                session.update(uid=uid,csrf="test")
+        form={"action":"factory_reset","csrf":"test","confirm":"아카이브 초기화"}
+        with (patch("archive.views.connect",lambda: contextlib.nullcontext(self.db)),
+              patch("archive.setup.connect",lambda: contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            self.assertEqual(clients[1].post("/admin",data=form).status_code,403)
+            self.assertEqual(clients[0].post("/admin",data=dict(form,confirm="")).status_code,400)
+            self.assertEqual(clients[0].post("/admin",data=form).location,"/setup")
+            self.assertEqual(clients[1].get("/library").status_code,401)
+            self.assertIn("수집할 Telegram 채팅",clients[0].get("/setup").get_data(as_text=True))
+            for table in ("connection","member","message"):
+                self.assertIsNone(self.db.execute(f"SELECT 1 FROM {table}").fetchone())
+            self.assertEqual(self.db.execute("SELECT generation,receiver_revision,session_revision FROM installation").fetchone(),
+                             {"generation":1,"receiver_revision":1,"session_revision":1})
+            from archive.credentials import telegram_settings
+            with patch.dict("os.environ",TELEGRAM_CHAT_ID="-7",TELEGRAM_BOT_TOKEN="old",TELEGRAM_API_ID="1",TELEGRAM_API_HASH="old"):
+                self.assertIsNone(telegram_settings(self.db))
 
     def test_topics(self):
         self.event(1, body="합성")

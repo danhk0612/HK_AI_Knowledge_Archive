@@ -46,6 +46,31 @@ def pair_chat(state):
     abort(400, "연결 메시지를 찾지 못했습니다. 선택한 대화에 표시된 명령을 직접 보낸 뒤 다시 확인하세요.")
 
 
+def oidc_form():
+    client_id = request.form.get("client_id", "").strip()
+    secret = request.form.get("client_secret", "").strip()
+    uri = request.form.get("redirect_uri", "").strip()
+    url = urlsplit(uri)
+    if (not client_id or not secret or url.scheme != "https" or not url.hostname
+            or url.username or url.password or url.path != "/callback" or url.query or url.fragment):
+        abort(400, "로그인 정보와 HTTPS 콜백 주소를 확인하세요.")
+    return seal({"client_id":client_id,"client_secret":secret,"redirect_uri":uri})
+
+
+def bot_form():
+    token = request.form.get("token", "").strip()
+    api_id = request.form.get("api_id", type=int)
+    api_hash = request.form.get("api_hash", "").strip()
+    if (not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token)
+            or not api_id or not 0 < api_id < 2**31 or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash)):
+        abort(400, "봇 토큰과 Telegram API ID·해시를 확인하세요.")
+    bot = telegram(token, "getMe")
+    if not bot.get("is_bot") or not bot.get("username") or str(bot.get("id")) != token.split(":")[0]:
+        abort(400)
+    encrypted = seal({"token":token, "api_id":api_id, "api_hash":api_hash})
+    return bot, encrypted
+
+
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -75,21 +100,15 @@ def register_setup(app):
                             (digest(token), digest(request.form.get("code", "")))).rowcount:
                         abort(403)
                     session.clear()
-                    session.update(setup_token=token, csrf=secrets.token_urlsafe(32))
+                    session.update(setup_token=token, generation=state["generation"], csrf=secrets.token_urlsafe(32))
                 else:
                     if request.form.get("csrf") != session.get("csrf"):
                         abort(403)
                     action = request.form.get("action", "mode")
                     if action == "identity" and state["selected_chat"]:
-                        client_id = request.form.get("client_id", "").strip()
-                        secret = request.form.get("client_secret", "").strip()
-                        uri = request.form.get("redirect_uri", "").strip()
-                        url = urlsplit(uri)
-                        if (not client_id or not secret or url.scheme != "https" or not url.hostname
-                                or url.username or url.password or url.path != "/callback" or url.query or url.fragment
-                                or request.form.get("consent") != "yes"):
-                            abort(400, "로그인 정보·HTTPS 콜백 주소와 필수 동의를 확인하세요.")
-                        encrypted = seal({"client_id":client_id,"client_secret":secret,"redirect_uri":uri})
+                        if request.form.get("consent") != "yes":
+                            abort(400,"서비스 이용 동의가 필요합니다.")
+                        encrypted = oidc_form()
                         if not db.execute("""UPDATE installation SET oidc_credentials=%s WHERE NOT complete
                                 AND session_hash=%s AND installer_id=%s AND selected_chat=%s""",
                                 (encrypted,state["session_hash"],state["installer_id"],state["selected_chat"])).rowcount:
@@ -97,16 +116,9 @@ def register_setup(app):
                         session["setup_identity"] = [state["installer_id"],state["selected_chat"], hashlib.sha256(encrypted).hexdigest()]
                         return redirect(url_for("login", purpose="setup"))
                     if action == "bot":
-                        token = request.form.get("token", "").strip()
-                        api_id = request.form.get("api_id", type=int)
-                        api_hash = request.form.get("api_hash", "").strip()
-                        if (not state["chat_mode"] or not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token)
-                                or not api_id or not 0 < api_id < 2**31 or not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash)):
-                            abort(400, "봇 토큰과 Telegram API ID·해시를 확인하세요.")
-                        bot = telegram(token, "getMe")
-                        if not bot.get("is_bot") or not bot.get("username") or str(bot.get("id")) != token.split(":")[0]:
+                        if not state["chat_mode"]:
                             abort(400)
-                        encrypted = seal({"token":token, "api_id":api_id, "api_hash":api_hash})
+                        bot, encrypted = bot_form()
                         if not db.execute("""UPDATE installation SET telegram_credentials=%s,bot_username=%s,
                                 selected_chat=NULL, installer_id=NULL,challenge=NULL WHERE NOT complete AND session_hash=%s""",
                                 (encrypted, bot["username"], state["session_hash"])).rowcount:

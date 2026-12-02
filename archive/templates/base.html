@@ -11,7 +11,7 @@
 <aside class="rail">
 <a class="brand" href="{{ url_for('index') }}">지식 아카이브</a>
 {% if session.uid %}<nav aria-label="주 메뉴">
-{% for endpoint,label in [('timeline','날짜별 정리'),('library','자료실'),('topics','주제 관리'),('ask','AI 질문')] %}
+{% for endpoint,label in [('timeline','전체 채팅'),('library','자료실'),('topics','주제 관리'),('ask','AI 질문')] %}
 <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
 {% endfor %}
 </nav>

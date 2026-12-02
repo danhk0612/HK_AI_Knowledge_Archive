@@ -23,9 +23,9 @@ from flask import (
 
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
 from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, refresh_analysis, request_backlog
-from archive.db import connect
+from archive.db import ANALYSIS_LOCK, connect
 from archive.credentials import unseal
-from archive.setup import digest, telegram
+from archive.setup import bot_form, digest, oidc_form, telegram
 from archive.lifecycle import FILES, LOCK, withdraw
 from archive.topics import change_topic
 from archive.transfer import export_zip, import_zip, date_range
@@ -49,6 +49,15 @@ def register(app):
             client_kwargs={"scope": "openid profile", "code_challenge_method": "S256"},
         )
 
+    @app.before_request
+    def check_session_generation():
+        if request.endpoint not in ("index","join","callback","first_source") or not session:
+            return
+        with connect() as db:
+            generation = db.execute("SELECT generation FROM installation").fetchone()["generation"]
+        if session.get("generation",0) != generation:
+            session.clear()
+
     def login_settings(setup):
         with connect() as db:
             state = db.execute("SELECT * FROM installation").fetchone()
@@ -61,7 +70,7 @@ def register(app):
         if state["oidc_credentials"] and (state["complete"] or setup):
             return unseal(state["oidc_credentials"])
         settings = {k:os.getenv("OIDC_"+k.upper()) for k in ("client_id","client_secret","redirect_uri")}
-        if not all(settings.values()):
+        if state["generation"] or not all(settings.values()):
             abort(503)
         return settings
 
@@ -79,6 +88,9 @@ def register(app):
 
     @app.get("/login")
     def login():
+        with connect() as db:
+            session["generation"] = db.execute("SELECT generation FROM installation").fetchone()["generation"]
+        session.pop("oidc_update",None)
         session["setup_login"] = request.args.get("purpose") == "setup"
         settings = login_settings(session["setup_login"])
         session["withdraw_login"] = request.args.get("purpose") == "withdraw"
@@ -89,7 +101,15 @@ def register(app):
     @app.get("/callback")
     def callback():
         setup = session.pop("setup_login", False)
-        settings = login_settings(setup)
+        updating = session.pop("oidc_update", None)
+        if updating:
+            with connect() as db:
+                pending = db.execute("SELECT pending_oidc FROM installation").fetchone()["pending_oidc"]
+            if not pending or digest(bytes(pending).hex()) != updating:
+                abort(409, "로그인 설정이 바뀌었습니다. 다시 연결하세요.")
+            settings = unseal(pending)
+        else:
+            settings = login_settings(setup)
         token = client(settings["client_id"], settings["client_secret"]).authorize_access_token()
         claims = token.get("userinfo", {})
         user_id = str(claims.get("id", ""))
@@ -99,6 +119,18 @@ def register(app):
             or not 0 < int(user_id) < 2**63
         ):
             abort(403)
+        if updating:
+            if int(user_id) != session.get("uid"):
+                abort(403,"변경을 시작한 관리자 계정으로 로그인하세요.")
+            with connect() as db:
+                if not require_current_member(db,int(user_id)):
+                    abort(403)
+                changed = db.execute("""UPDATE installation SET oidc_credentials=pending_oidc,pending_oidc=NULL
+                    WHERE complete AND pending_oidc=%s AND EXISTS(SELECT 1 FROM member WHERE id=%s AND admin)""",
+                    (pending,int(user_id))).rowcount
+                if not changed:
+                    abort(409)
+            return redirect(url_for("admin"))
         withdraw_only = session.pop("withdraw_login", False)
         name = str(claims.get("name") or claims.get("given_name") or "").strip()[:128]
         if setup:
@@ -118,7 +150,9 @@ def register(app):
                 db.execute("INSERT INTO service_consent(chat,author,terms_version) VALUES(%s,%s,1)", (chat,actor))
                 save_display_name(db, actor, name)
                 db.execute("UPDATE installation SET complete=true,session_hash=NULL,code_hash=NULL,challenge=NULL")
+        generation = session.get("generation",0)
         session.clear()
+        session["generation"] = generation
         session["csrf"] = secrets.token_urlsafe(32)
         if withdraw_only:
             session["withdraw_uid"] = int(user_id)
@@ -159,6 +193,12 @@ def register(app):
             ):
                 abort(403)
             with connect() as db:
+                resetting = request.endpoint == "admin" and request.form.get("action") == "factory_reset"
+                lock = "pg_advisory_xact_lock" if resetting else "pg_advisory_xact_lock_shared"
+                db.execute(f"SELECT {lock}(897669)")
+                if session.get("generation",0) != db.execute("SELECT generation FROM installation").fetchone()["generation"]:
+                    session.clear()
+                    abort(401)
                 if withdrawal:
                     if not db.execute("""SELECT 1 FROM connection c WHERE
                         EXISTS (SELECT 1 FROM collection_consent WHERE chat=c.chat AND author=%s)
@@ -260,6 +300,60 @@ def register(app):
             abort(403)
         if request.method == "POST":
             form = request.form
+            if form.get("action") == "factory_reset":
+                if form.get("confirm") != "아카이브 초기화":
+                    abort(400,"확인 문구를 정확히 입력하세요.")
+                g.db.execute("SELECT pg_advisory_xact_lock(%s)",(ANALYSIS_LOCK,))
+                g.db.execute("SELECT 1 FROM installation FOR UPDATE")
+                for key in (LOCK,897664,897665):
+                    g.db.execute("SELECT pg_advisory_xact_lock(%s)",(key,))
+                if not g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone():
+                    abort(403)
+                for table in ("room","member","service_invite","topic","message","service_consent",
+                              "ingestion_cursor","connection","ai_policy","ai_limit","ai_usage","ai_gateway"):
+                    g.db.execute(f"DELETE FROM {table}")
+                g.db.execute("""INSERT INTO ai_gateway(gateway,enabled,key_source)
+                             VALUES('openai',false,'none'),('openrouter',false,'none')""")
+                g.db.execute("UPDATE analysis_control SET ready=false,auto_resume=false")
+                g.db.execute("UPDATE retention SET days=NULL")
+                setup_token = secrets.token_urlsafe(32)
+                state = g.db.execute("""UPDATE installation SET complete=false,chat_mode=NULL,installer_id=NULL,
+                    selected_chat=NULL,telegram_credentials=NULL,oidc_credentials=NULL,pending_oidc=NULL,
+                    code_hash=NULL,session_hash=%s,challenge=NULL,challenge_until=NULL,bot_username=NULL,
+                    generation=generation+1,receiver_revision=receiver_revision+1,session_revision=session_revision+1
+                    RETURNING generation""",(digest(setup_token),)).fetchone()
+                session.clear()
+                session.update(generation=state["generation"],setup_token=setup_token,csrf=secrets.token_urlsafe(32))
+                return redirect(url_for("setup"))
+            if form.get("action") == "oidc_update":
+                pending = oidc_form()
+                g.db.execute("UPDATE installation SET pending_oidc=%s",(pending,))
+                settings = unseal(pending)
+                session["oidc_update"] = digest(pending.hex())
+                return client(settings["client_id"],settings["client_secret"]).authorize_redirect(
+                    settings["redirect_uri"],nonce=secrets.token_urlsafe(32))
+            if form.get("action") == "bot_update":
+                bot, encrypted = bot_form()
+                token = unseal(encrypted)["token"]
+                chat = g.db.execute("SELECT chat FROM connection").fetchone()["chat"]
+                info = telegram(token,"getChat",chat_id=chat)
+                if info.get("id") != chat:
+                    abort(400,"기존 대화에 새 봇을 먼저 연결하세요.")
+                if g.personal:
+                    if info.get("type") != "private" or chat != g.actor:
+                        abort(403)
+                elif (info.get("type") not in ("group","supergroup") or info.get("username")
+                      or info.get("active_usernames") or telegram(token,"getChatMember",chat_id=chat,
+                      user_id=bot["id"]).get("status") != "administrator"):
+                    abort(400,"연결된 비공개 그룹의 관리자로 봇을 지정하세요.")
+                previous = g.db.execute("SELECT telegram_credentials FROM installation FOR UPDATE").fetchone()
+                previous_token = (unseal(previous["telegram_credentials"])["token"] if previous["telegram_credentials"]
+                                  else os.getenv("TELEGRAM_BOT_TOKEN",""))
+                changed_bot = previous_token.partition(":")[0] != str(bot["id"])
+                g.db.execute("""UPDATE installation SET telegram_credentials=%s,bot_username=%s,
+                    selected_chat=%s,chat_mode=coalesce(chat_mode,'group'),receiver_revision=receiver_revision+1,
+                    session_revision=session_revision+%s""",(encrypted,bot["username"],chat,int(changed_bot)))
+                return redirect(url_for("admin"))
             if form.get("action") in ("backlog_options","backlog_run"):
                 control = g.db.execute("SELECT * FROM analysis_control FOR UPDATE").fetchone()
                 if form["action"] == "backlog_options":
@@ -373,6 +467,9 @@ def register(app):
         return render_template(
             "admin.html",
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
+            source_counts=g.db.execute("""SELECT count(*) total,count(*) FILTER(WHERE s.id IS NULL) excluded
+                FROM message m JOIN connection USING(chat) LEFT JOIN ai_source s ON (s.chat,s.id)=(m.chat,m.id)
+                WHERE NOT m.deleted""").fetchone(),
             backlog=g.db.execute("""SELECT count(*) FILTER (WHERE analysis_queue='held') AS held,
                        count(*) FILTER (WHERE analysis_queue='review') AS review,
                        count(*) FILTER (WHERE analysis_queue='requested') AS requested FROM pending_analysis""").fetchone(),
@@ -394,6 +491,53 @@ def register(app):
     @authenticated
     def timeline():
         page = listing_page()
+        keys = ("q","kind","author","start","end","sort","size")
+        filters = {key:request.args[key] for key in keys if request.args.get(key)}
+        order = {"new":"m.sent_at DESC NULLS LAST,m.id DESC","old":"m.sent_at ASC NULLS LAST,m.id ASC",
+                 "author":"p.name ASC NULLS LAST,m.author ASC NULLS LAST,m.id DESC"}
+        sort = filters.get("sort","new")
+        size = filters.get("size","50")
+        if sort not in order or size not in ("25","50","100","200"):
+            abort(400,"정렬 또는 표시 개수를 확인하세요.")
+        size = int(size)
+        where = ["NOT m.deleted"]
+        params = []
+        for key, op in (("start",">="),("end","<=")):
+            if key in filters:
+                try:
+                    params.append(date.fromisoformat(filters[key]))
+                except ValueError:
+                    abort(400,"날짜를 확인하세요.")
+                where.append(f"m.sent_at::date {op} %s")
+        if "start" in filters and "end" in filters and params[0]>params[1]:
+            abort(400,"시작일이 종료일보다 늦습니다.")
+        if "q" in filters:
+            where.append("""(strpos(lower(m.body),lower(%s))>0 OR EXISTS(
+                SELECT 1 FROM attachment a WHERE (a.chat,a.id)=(m.chat,m.id)
+                AND strpos(lower(a.filename),lower(%s))>0))""")
+            params.extend([filters["q"]]*2)
+        for key,column in (("kind","m.kind"),("author","m.author::text")):
+            if key in filters:
+                where.append(column+"=%s")
+                params.append(filters[key])
+        source = " FROM message m JOIN connection USING(chat) LEFT JOIN member_profile p ON p.id=m.author WHERE "+" AND ".join(where)
+        count = g.db.execute("SELECT count(*) n"+source,params).fetchone()["n"]
+        pages = max(1,(count+size-1)//size)
+        page = min(page,pages)
+        rows = g.db.execute("""SELECT m.id,m.sent_at,m.kind,m.author,m.body,m.file_status,p.name,
+            ARRAY(SELECT filename FROM attachment a WHERE (a.chat,a.id)=(m.chat,m.id) ORDER BY filename) files"""
+            +source+" ORDER BY "+order[sort]+" LIMIT %s OFFSET %s",[*params,size,(page-1)*size]).fetchall()
+        authors = g.db.execute("""SELECT DISTINCT m.author,p.name FROM message m JOIN connection USING(chat)
+            LEFT JOIN member_profile p ON p.id=m.author WHERE NOT m.deleted AND m.author IS NOT NULL
+            ORDER BY p.name,m.author""").fetchall()
+        kinds = g.db.execute("SELECT DISTINCT kind FROM message JOIN connection USING(chat) WHERE NOT deleted AND kind IS NOT NULL ORDER BY kind").fetchall()
+        return render_template("timeline.html",rows=rows,authors=authors,kinds=kinds,page=page,pages=pages,
+                               size=size,sort=sort,count=count,more=page<pages,filters=filters)
+
+    @app.get("/timeline/summaries")
+    @authenticated
+    def summaries():
+        page = listing_page()
         rows = g.db.execute("""SELECT m.*,coalesce(t.name,'미분류') topic,c.summary,
             coalesce(to_char(m.sent_at,'YYYY-MM-DD'),'날짜 미상') AS day FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
@@ -407,7 +551,7 @@ def register(app):
             ((page - 1) * 100,),
         ).fetchall()
         return render_template(
-            "timeline.html", days=days, discussions=discussions[:100], page=page,
+            "summaries.html", days=days, discussions=discussions[:100], page=page,
             more=len(rows) > 200 or len(discussions) > 100, filters={},
         )
 

@@ -65,9 +65,11 @@ def dispatch(db, payload, chat, username, authors, sources, post, invoke=call):
 
 
 def question_destination(db):
-    state = db.execute("""SELECT chat_mode,selected_chat,installer_id,telegram_credentials
-                          FROM installation WHERE complete""").fetchone()
-    if state and state["telegram_credentials"]:
+    state = db.execute("""SELECT complete,generation,chat_mode,selected_chat,installer_id,telegram_credentials
+                          FROM installation""").fetchone()
+    if state["generation"] and not state["complete"]:
+        return None
+    if state["complete"] and state["telegram_credentials"]:
         return state["selected_chat"], unseal(state["telegram_credentials"])["token"], state["installer_id"] if state["chat_mode"] == "personal" else None
     return int(os.environ["TELEGRAM_CHAT_ID"]), os.environ["TELEGRAM_BOT_TOKEN"], None
 
@@ -86,10 +88,7 @@ def run():
     sources = os.environ["TELEGRAM_ASK_SOURCES"].split()
     if not authors or not sources:
         raise SystemExit("질문 작성자와 외부 전송을 승인한 원문 버전을 설정하세요.")
-    with connect() as db:
-        chat, token, owner = question_destination(db)
-    os.environ["TELEGRAM_BOT_TOKEN"] = token
-    api = "https://api.telegram.org/bot" + token
+    current_token = None
     def request(method, data):
         response = requests.post(f"{api}/{method}", json=data, timeout=(3, 8), allow_redirects=False)
         if response.status_code != 200 or not response.json().get("ok"):
@@ -104,11 +103,20 @@ def run():
         listener.autocommit = True
         if not listener.execute("SELECT pg_try_advisory_lock(897668) AS ok").fetchone()["ok"]:
             raise SystemExit("Telegram 질문 처리기가 이미 실행 중입니다.")
-        username = request("getMe", {})["username"]
         listener.execute("LISTEN telegram_question")
         for notice in listener.notifies():
             try:
                 with connect() as db:
+                    db.execute("SELECT pg_advisory_xact_lock_shared(897669)")
+                    destination = question_destination(db)
+                    if not destination:
+                        continue
+                    chat,token,owner = destination
+                    if token != current_token:
+                        os.environ["TELEGRAM_BOT_TOKEN"] = token
+                        api = "https://api.telegram.org/bot" + token
+                        username = request("getMe", {})["username"]
+                        current_token = token
                     dispatch(db, notice.payload, chat, username, authors, sources, publish)
             except (Unavailable, requests.RequestException):
                 print("Telegram 질문 처리를 완료하지 못했습니다.", flush=True)
