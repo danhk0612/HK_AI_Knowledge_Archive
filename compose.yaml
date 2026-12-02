@@ -59,6 +59,36 @@ services:
       - files:/files
     command: ["python","-m","archive.maintenance"]
     restart: unless-stopped
+  telegram:
+    profiles: ["telegram"]
+    build:
+      context: .
+      args:
+        WITH_TDLIB: "1"
+    depends_on:
+      web:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      PGHOST: /var/run/postgresql
+      PGDATABASE: archive
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - socket:/var/run/postgresql
+      - files:/files
+      - telegram_state:/state
+      - telegram_key:/key
+    command: ["python", "-m", "archive.receiver"]
+    restart: unless-stopped
   analysis:
     profiles: ["analysis"]
     build: .
@@ -101,6 +131,10 @@ services:
     entrypoint: ["sh","/ops/daily.sh"]
     restart: unless-stopped
 volumes:
+  telegram_state:
+    name: ${TELEGRAM_STATE_VOLUME:-${COMPOSE_PROJECT_NAME}_telegram_state}
+  telegram_key:
+    name: ${TELEGRAM_KEY_VOLUME:-${COMPOSE_PROJECT_NAME}_telegram_key}
   backups:
   socket:
   database:
