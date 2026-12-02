@@ -29,23 +29,25 @@ def telegram_human_member(chat, author):
                  or (member.get("status") == "restricted" and member.get("is_member") is True)))
 
 
+def consented_source(db, msg):
+    return db.execute("""SELECT 1 FROM service_consent WHERE chat=%s AND author=%s
+                         AND terms_version=1 AND accepted_at<=to_timestamp(%s)""",
+                      (msg["chat_id"],msg["sender_id"].get("user_id"),msg["date"])).fetchone()
+
+
 def group_text(db, msg, *, new, human_member=telegram_human_member):
     chat, mid = msg["chat_id"], msg["id"]
     author = msg["sender_id"].get("user_id")
     content = msg["content"]
     if not eligible_source(msg) or content["@type"] != "messageText":
         return False
-    if not db.execute("SELECT 1 FROM connection WHERE chat=%s", (chat,)).fetchone():
+    if not consented_source(db,msg):
         return False
     body = content["text"]["text"]
     if body in ("/consent", "/consent_files"):
         if not new or msg.get("edit_date") or not human_member(chat, author):
             return False
         db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
-        if db.execute("""SELECT 1 FROM installation WHERE complete AND installer_id IS NOT NULL
-                      AND NOT EXISTS(SELECT 1 FROM service_consent WHERE chat=%s AND author=%s)""",
-                      (chat,author)).fetchone():
-            return False
         table = "attachment_consent" if body == "/consent_files" else "collection_consent"
         db.execute(
             f"""INSERT INTO {table}(chat,author,command_id)
@@ -85,7 +87,7 @@ def receive_event(db, event, chat, send):
     kind = event["@type"]
     extra = event.get("@extra")
     if kind == "ok" and isinstance(extra, dict) and extra.get("retry_file_chat") == chat:
-        if db.execute("""SELECT 1 FROM message WHERE chat=%s AND id=%s AND version=%s
+        if db.execute("""SELECT 1 FROM ai_source WHERE chat=%s AND id=%s AND version=%s
                          AND NOT deleted AND file_status='unavailable'""",
                       (chat, extra["mid"], extra["version"])).fetchone():
             send("getMessage", chat_id=chat, message_id=extra["mid"])
@@ -94,26 +96,26 @@ def receive_event(db, event, chat, send):
     elif kind == "updateNewMessage":
         msg = event["message"]
         if msg["chat_id"] == chat:
-            author = msg["sender_id"].get("user_id")
-            if db.execute("""SELECT 1 FROM installation WHERE complete AND NOT EXISTS
-                          (SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1
-                           AND accepted_at<=to_timestamp(%s))""", (chat,author,msg["date"])).fetchone():
-                return
             if msg["content"]["@type"] == "messageText":
                 if group_text(db, msg, new=True) and not msg.get("edit_date"):
                     command = msg["content"]["text"]["text"].split(maxsplit=1)
                     if len(command) == 2 and command[0].lower().split("@", 1)[0] == "/ask":
                         db.execute("SELECT pg_notify('telegram_question', %s)",
                                    (f"{chat}/{msg['id']}/{msg['date']}",))
-            else:
+            elif consented_source(db,msg):
                 queue_file(db, msg, send, new=True)
     elif kind == "updateMessageContent" and event["chat_id"] == chat:
         mid = event["message_id"]
-        if db.execute("SELECT 1 FROM message WHERE chat=%s AND id=%s AND NOT deleted",
-                      (chat, mid)).fetchone():
+        if db.execute("SELECT 1 FROM ai_source WHERE chat=%s AND id=%s",(chat,mid)).fetchone():
             send("getMessage", chat_id=chat, message_id=mid)
+        else:
+            remove_group_message(db, chat, mid)
     elif kind == "message" and event.get("@extra") == "getMessage" and event["chat_id"] == chat:
-        if event["content"]["@type"] != "messageText":
+        if not db.execute("SELECT 1 FROM ai_source WHERE chat=%s AND id=%s",(chat,event["id"])).fetchone():
+            return
+        if not consented_source(db,event):
+            remove_group_message(db, chat, event["id"])
+        elif event["content"]["@type"] != "messageText":
             if not queue_file(db, event, send, new=False):
                 remove_group_message(db, chat, event["id"])
         elif not eligible_source(event) or event["content"]["text"]["text"] in ("/consent", "/consent_files"):

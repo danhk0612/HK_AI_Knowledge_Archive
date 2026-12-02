@@ -109,7 +109,7 @@ def listen(chat, token, api_id, api_hash):
                 for update in pending:
                     receive_event(db, update, chat, send)
                 for row in db.execute(
-                    "SELECT id FROM message WHERE chat=%s AND NOT deleted AND file_status='unavailable'", (chat,)
+                    "SELECT id FROM ai_source WHERE chat=%s AND file_status='unavailable'", (chat,)
                 ):
                     send("getMessage", chat_id=chat, message_id=row["id"])
             pending.clear()

@@ -108,7 +108,7 @@ def finish_file(db, event, send, *, root=FILES):
         db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
         chat, mid = extra["archive_chat"], extra["mid"]
         row = db.execute(
-            """SELECT m.* FROM message m JOIN attachment_consent c USING(chat,author)
+            """SELECT m.* FROM ai_source m JOIN attachment_consent c USING(chat,author)
                WHERE m.chat=%s AND m.id=%s AND m.version=%s AND NOT deleted
                AND m.id>c.command_id AND file_status='unavailable'""",
             (chat, mid, extra["version"]),

@@ -50,11 +50,12 @@ class Setup(ArchiveFixture, unittest.TestCase):
             self.assertIsNone(self.db.execute("SELECT 1 FROM collection_consent").fetchone())
             self.db.execute("INSERT INTO service_consent(chat,author,terms_version) VALUES(42,42,1)")
             self.db.execute("INSERT INTO member VALUES(42,true)")
-            group_text(self.db,msg,new=True)
+            now = self.db.execute("SELECT ceil(extract(epoch FROM clock_timestamp()))::bigint AS ts").fetchone()["ts"]
+            group_text(self.db,dict(msg,date=now),new=True)
             msg.update(id=11,content={"@type":"messageText","text":{"text":"첫 원문"}})
             receive_event(self.db,{"@type":"updateNewMessage","message":msg},42,None)
             self.assertIsNone(self.db.execute("SELECT 1 FROM message").fetchone())
-            msg["date"] = self.db.execute("SELECT ceil(extract(epoch FROM clock_timestamp()))::bigint AS ts").fetchone()["ts"]
+            msg["date"] = now
             receive_event(self.db,{"@type":"updateNewMessage","message":msg},42,None)
             self.assertTrue(require_current_member(self.db,42))
             self.db.execute("INSERT INTO message(chat,id,author,version,deleted) VALUES(42,12,99,1,false)")

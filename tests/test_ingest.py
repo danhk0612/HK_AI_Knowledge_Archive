@@ -13,8 +13,9 @@ from archive.lifecycle import reconcile
 
 class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
     def test_retry_group_protection_check(self):
+        self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(1))")
         self.db.execute("INSERT INTO attachment_consent(chat,author,command_id) VALUES(-7,7,1)")
-        apply(self.db, -7, 2, 1, author=7, kind="document", body="이전 캡션",
+        apply(self.db, -7, 2, 1, author=7, sent_at="2023-11-14 22:13:20Z", kind="document", body="이전 캡션",
               files=[("old.txt", BytesIO(b"old"))], root=self.root)
         msg = {"@type":"message", "@extra":"getMessage", "chat_id":-7, "id":2, "date":1700000000,
                "sender_id":{"user_id":7}, "content":{"@type":"messageDocument",
@@ -43,6 +44,7 @@ class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertTrue(self.db.execute("SELECT deleted FROM message WHERE id=2").fetchone()["deleted"])
 
     def test_delete_before_source_replay(self):
+        self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(1))")
         self.db.execute("INSERT INTO collection_consent(chat,author,command_id) VALUES(-7,7,1)")
         deletion = {"@type": "updateDeleteMessages", "chat_id": -7, "message_ids": [12],
                     "is_permanent": True, "from_cache": False}
@@ -60,6 +62,7 @@ class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
                          [{"deleted": True, "author": None, "body": None, "metadata": None}])
 
     def test_personal_consent_boundary(self):
+        self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(1))")
         def deliver(mid, body, author=7, new=True, **fields):
             msg = {"chat_id": -7, "id": mid, "date": 1700000000,
                    "sender_id": {"user_id": author},
@@ -83,6 +86,7 @@ class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
         self.assertFalse(deliver(7, "철회 후"))
 
     def test_attachment_opt_in_and_late_download(self):
+        self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(1))")
         msg = {"id": 1, "chat_id": -7, "date": 1700000000, "sender_id": {"user_id": 7}}
         def consent(mid, command):
             group_text(self.db, dict(msg, id=mid, content={"@type": "messageText", "text": {"text": command}}),
@@ -118,6 +122,25 @@ class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
         withdraw(self.db, 7)
         self.assertFalse(finish(requests[-1]))
         self.assertFalse(queue(7))
+        self.assertIsNone(self.db.execute("SELECT 1 FROM attachment").fetchone())
+
+    def test_migrated_attachment_before_service_consent(self):
+        self.db.execute("INSERT INTO attachment_consent VALUES(-7,7,1)")
+        self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(200))")
+        self.db.execute("""INSERT INTO message(chat,id,version,author,sent_at,kind,body,file_status,deleted)
+            VALUES(-7,2,1,7,to_timestamp(100),'document','old','unavailable',false)""")
+        send = Mock()
+        retry = {"retry_file_chat":-7,"mid":2,"version":1}
+        receive_event(self.db,{"@type":"ok","@extra":retry},-7,send)
+        doc = {"@type":"message","@extra":"getMessage","chat_id":-7,"id":2,"date":100,
+               "sender_id":{"user_id":7},"content":{"@type":"messageDocument"}}
+        receive_event(self.db,doc,-7,send)
+        send.assert_not_called()
+        receive_event(self.db,{"@type":"file","@extra":{"archive_chat":-7,"mid":2,"version":1},
+            "id":9,"local":{"is_downloading_completed":True,"path":"unused"}},-7,send)
+        send.assert_called_once_with("deleteFile",file_id=9)
+        receive_event(self.db,{"@type":"updateMessageContent","chat_id":-7,"message_id":2},-7,send)
+        self.assertTrue(self.db.execute("SELECT deleted FROM message WHERE id=2").fetchone()["deleted"])
         self.assertIsNone(self.db.execute("SELECT 1 FROM attachment").fetchone())
 
     def test_large_file_and_expiry(self):
