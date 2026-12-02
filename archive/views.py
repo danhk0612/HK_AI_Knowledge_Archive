@@ -100,7 +100,7 @@ def register(app):
     @app.route("/ask", methods=["GET", "POST"])
     @authenticated
     def ask():
-        result, sources = "", []
+        result, sources, unavailable = "", [], None
         if request.method == "POST":
             question = request.form["q"].strip()
             if not 0 < len(question) <= 4000:
@@ -108,8 +108,8 @@ def register(app):
             try:
                 result, sources = answer(g.db, question)
             except Unavailable as error:
-                result = str(error)
-        return render_template("ask.html", answer=result, sources=sources)
+                unavailable = str(error)
+        return render_template("ask.html", answer=result, sources=sources, error=unavailable)
 
     @app.route("/admin", methods=["GET", "POST"])
     @authenticated

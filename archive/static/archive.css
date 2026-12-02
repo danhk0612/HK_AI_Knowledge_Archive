@@ -53,3 +53,17 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere }
   .result>a {width:100%} .paper,.catalogue {padding:16px} .login {margin:8vh auto}
 }
 .field input { width:100%; min-width:0 }
+.table-wrap { max-width:100%; overflow-x:auto; background:var(--surface) }
+table { width:100%; border-collapse:collapse; text-align:start }
+th,td { padding:9px 12px; border-bottom:1px solid var(--line); text-align:start; vertical-align:top }
+th { color:var(--muted); font-size:13px; background:var(--subtle) }
+.form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:16px }
+.actions { grid-column:1/-1 }
+.editor { display:grid; justify-items:start; gap:12px; max-width:800px; margin:20px 0 }
+.editor .field,.editor textarea { width:100% }
+textarea { resize:vertical }
+.entry + .entry { border-top:1px solid var(--line); padding-top:12px }
+.ai-label { color:#465a70 }
+.consent-notice { max-width:800px }
+.danger { color:white; background:var(--danger); border-color:var(--danger) }
+@media(max-width:767px) { .form-grid {grid-template-columns:minmax(0,1fr)} th,td {padding:8px} }

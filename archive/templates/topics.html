@@ -1,9 +1,20 @@
-{% extends "base.html" %}{% block content %}<h1>주제 관리</h1>
-<ul>{% for t in topics %}<li>#{{t.id}} {{t.name}} · {{t.tags|join(', ')}}</li>{% endfor %}</ul>
-<form method="post"><input type="hidden" name="csrf" value="{{session.csrf}}">
-<label>대상 주제 ID <input type="number" name="topic"></label>
-<label>이름 <input name="name"></label>
-<label>태그(쉼표 구분) <input name="tags"></label>
-<label>자료 ID(쉼표 구분) <input name="messages"></label>
-<label>병합할 이전 주제 ID <input type="number" name="source"></label>
-<select name="action"><option value="create">주제 만들기</option><option value="rename">이름 변경</option><option value="tags">태그 저장</option><option value="move">선택 자료 이동</option><option value="split">선택 자료를 새 주제로 분리</option><option value="merge">이전 주제를 대상으로 병합</option></select><button>적용</button></form>{% endblock %}
+{% extends "base.html" %}
+{% block title %}주제 관리 · 지식 아카이브{% endblock %}
+{% block content %}
+<h1>주제 관리</h1>
+{% if topics %}<div class="table-wrap"><table>
+<thead><tr><th>ID</th><th>주제</th><th>태그</th></tr></thead>
+<tbody>{% for t in topics %}<tr><td>{{ t.id }}</td><td>{{ t.name }}</td><td>{{ t.tags|join(', ') }}</td></tr>{% endfor %}</tbody>
+</table></div>{% else %}<p>등록된 주제가 없습니다.</p>{% endif %}
+<h2>주제 편집</h2>
+<form method="post" class="paper form-grid">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">작업<select name="action"><option value="create">주제 만들기</option><option value="rename">이름 변경</option><option value="tags">태그 저장</option><option value="move">선택 자료 이동</option><option value="split">선택 자료를 새 주제로 분리</option><option value="merge">이전 주제를 대상으로 병합</option></select></label>
+<label class="field">대상 주제 ID<input type="number" name="topic"></label>
+<label class="field">이름<input name="name"></label>
+<label class="field">태그 (쉼표 구분)<input name="tags"></label>
+<label class="field">자료 ID (쉼표 구분)<input name="messages"></label>
+<label class="field">병합할 이전 주제 ID<input type="number" name="source"></label>
+<div class="actions"><button class="primary">적용</button></div>
+</form>
+{% endblock %}

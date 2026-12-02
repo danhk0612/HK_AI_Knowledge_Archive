@@ -1,7 +1,33 @@
-{% extends "base.html" %}{% block content %}<h1>시스템 관리</h1><h2>회원 역할</h2><ul>{% for u in users %}<li>{{u.id}} · {{'ADMIN' if u.admin else 'MEMBER'}}</li>{% endfor %}</ul><form action="/admin/role" method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><input type="number" required name="user" placeholder="회원 ID"><select name="role"><option>MEMBER</option><option>ADMIN</option></select><button>역할 변경</button></form>
-<h2>백업</h2><form method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><button name="action" value="backup">백업 요청</button></form>{% for b in backups %}<p>{{b.requested_at}} · {{b.completed_at or "대기 중"}}</p>{% endfor %}<h2>보존 기간</h2><form method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><label>보존 일수 (비우면 무기한) <input type="number" min="1" name="days"></label><button name="action" value="retention">보존 기간 적용</button></form><h2>AI 모델 및 예산</h2><p>월간 기준은 UTC, 금액은 USD입니다. 전체 월간 한도 {{total.monthly_usd if total else '미설정'}}</p>
-<ul>{% for p in policies %}<li>{{p.role}} · {{p.gateway}} · {{p.model}} · {{p.provider}} · 월 {{p.monthly_usd}} / 호출 예약 {{p.request_usd}}</li>{% endfor %}</ul>
-<form method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><select name="role">{% for r in ('embedding','summary','web_chat','telegram_chat','vision') %}<option>{{r}}</option>{% endfor %}</select>
-<label>API 연결 <select name="gateway"><option value="openrouter">OpenRouter</option><option value="openai">OpenAI 공식 API</option></select></label><label>모델 ID <input required name="model"></label><label>OpenRouter 허용 Provider <input name="provider"></label>
-<label>전체 월 한도 <input required type="number" min="0" step="any" name="total"></label><label>역할 월 한도 <input required type="number" min="0" step="any" name="monthly"></label><label>호출 최대 비용 예약액 <input required type="number" min="0.000001" step="any" name="bound"></label><button>저장</button></form>
-<h2>비용 기록</h2>{% for u in usage %}<p>{{u.period}} {{u.role}} · {{u.amount}} USD · {{'정산' if u.settled else '예약'}}</p>{% endfor %}{% endblock %}
+{% extends "base.html" %}
+{% block title %}시스템 관리 · 지식 아카이브{% endblock %}
+{% block content %}
+<h1>시스템 관리</h1>
+<h2>회원 역할</h2>
+<div class="table-wrap"><table><thead><tr><th>회원 ID</th><th>역할</th></tr></thead><tbody>
+{% for u in users %}<tr><td>{{ u.id }}</td><td>{{ 'ADMIN' if u.admin else 'MEMBER' }}</td></tr>{% endfor %}
+</tbody></table></div>
+<form class="room-create" action="/admin/role" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">회원 ID<input type="number" required name="user"></label>
+<label class="field">변경할 역할<select name="role"><option>MEMBER</option><option>ADMIN</option></select></label><button>역할 변경</button></form>
+<h2>백업</h2>
+{% if backups %}<div class="table-wrap"><table><thead><tr><th>요청 시각</th><th>완료 시각</th></tr></thead><tbody>
+{% for b in backups %}<tr><td>{{ b.requested_at }}</td><td>{{ b.completed_at or '대기 중' }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+<form method="post" class="room-create"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button name="action" value="backup">백업 요청</button></form>
+<h2>원본 자료 보존 기간</h2><form class="room-create" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">보존 일수 (비우면 무기한)<input type="number" min="1" max="365000" name="days"></label><button name="action" value="retention">보존 기간 적용</button></form>
+<h2>AI 모델 및 예산</h2><p>전체 월 한도 (UTC 기준) · {{ (total.monthly_usd|string ~ ' USD') if total else '미설정' }}</p>
+{% if policies %}<div class="table-wrap"><table><thead><tr><th>역할</th><th>API 연결</th><th>모델</th><th>Provider</th><th>월 한도 (USD)</th><th>호출 예약액 (USD)</th></tr></thead><tbody>
+{% for p in policies %}<tr><td>{{ p.role }}</td><td>{{ p.gateway }}</td><td>{{ p.model }}</td><td>{{ p.provider }}</td><td>{{ p.monthly_usd }}</td><td>{{ p.request_usd }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+<form class="paper form-grid" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">역할<select name="role">{% for r in ('embedding','summary','web_chat','telegram_chat','vision') %}<option>{{ r }}</option>{% endfor %}</select></label>
+<label class="field">API 연결<select name="gateway"><option value="openrouter">OpenRouter</option><option value="openai">OpenAI 공식 API</option></select></label>
+<label class="field">모델 ID<input required name="model"></label><label class="field">OpenRouter 허용 Provider<input name="provider"></label>
+{% for key,label,minimum in [('total','전체 월 한도','0'),('monthly','역할 월 한도','0'),('bound','호출 최대 비용 예약액','0.000001')] %}
+<label class="field">{{ label }} (USD)<input required type="number" min="{{ minimum }}" step="any" name="{{ key }}"></label>{% endfor %}
+<div class="actions"><button>예산 설정 저장</button></div></form>
+<h2>비용 기록</h2>{% if usage %}<div class="table-wrap"><table><thead><tr><th>기간 (UTC)</th><th>역할</th><th>금액 (USD)</th><th>상태</th></tr></thead><tbody>
+{% for u in usage %}<tr><td>{{ u.period }}</td><td>{{ u.role }}</td><td>{{ u.amount }}</td><td>{{ '정산' if u.settled else '예약' }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p>기록된 비용이 없습니다.</p>{% endif %}
+{% endblock %}

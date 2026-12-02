@@ -1,1 +1,15 @@
-{% extends "base.html" %}{% block content %}<h1>자료에 질문</h1><form method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><textarea name="q" required maxlength="4000" aria-label="질문"></textarea><button>질문</button></form>{% if answer %}<pre>{{answer}}</pre>{% for mid in sources %}<a href="/source/{{mid}}">원본 #{{mid}}</a> {% endfor %}{% endif %}{% endblock %}
+{% extends "base.html" %}
+{% block title %}AI 질문 · 지식 아카이브{% endblock %}
+{% block content %}
+<h1>AI 질문</h1>
+<form method="post" class="editor">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">자료에 관한 질문<textarea rows="4" required maxlength="4000" name="q">{{ request.form.get('q', '') }}</textarea></label>
+<button class="primary">AI에 질문</button>
+</form>
+{% if error %}<p class="warning" role="status">{{ error }}</p>{% elif answer %}
+<h2>AI 답변</h2><section class="paper"><p class="reading">{{ answer }}</p>
+{% if sources %}<h3>참고 원문</h3>{% for mid in sources %}<a href="/source/{{ mid }}">원문 #{{ mid }}</a> {% endfor %}
+{% else %}<p class="meta">제공된 원문 출처가 없습니다.</p>{% endif %}
+</section>{% endif %}
+{% endblock %}
