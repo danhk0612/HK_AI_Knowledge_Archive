@@ -6,9 +6,42 @@ from test_archive import ArchiveFixture
 from archive.setup import issue_code
 from archive.credentials import unseal
 from archive.web import app
+from flask import Flask
+from archive.views import register
+from archive.credentials import seal
+from archive.setup import digest
+import hashlib
 
 
 class Setup(ArchiveFixture, unittest.TestCase):
+    def test_install_callback_requires_pairing_identity(self):
+        self.db.execute("DELETE FROM connection")
+        with (patch.dict("os.environ", ARCHIVE_SETTINGS_KEY="12"*32),
+              patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),
+              patch("archive.views.OAuth") as oauth):
+            encrypted = seal({"client_id":"123","client_secret":"secret","redirect_uri":"https://example.test/callback"})
+            self.db.execute("""UPDATE installation SET oidc_credentials=%s,installer_id=9,
+                selected_chat=-7,session_hash=%s""", (encrypted,digest("fixture")))
+            isolated = Flask("archive.web")
+            isolated.secret_key = "fixture"
+            register(isolated)
+            browser = isolated.test_client()
+            with browser.session_transaction() as s:
+                s.update(setup_token="fixture",setup_identity=[9,-7,hashlib.sha256(encrypted).hexdigest()])
+            provider = oauth.return_value.register.return_value
+            provider.authorize_redirect.return_value = "redirect"
+            for uid,status in ((8,403),(9,302)):
+                self.assertEqual(browser.get("/login?purpose=setup").status_code,200)
+                provider.authorize_access_token.return_value = {"userinfo":{"id":uid}}
+                response = browser.get("/callback")
+                self.assertEqual(response.status_code,status)
+                if uid == 8:
+                    self.assertIsNone(self.db.execute("SELECT 1 FROM member").fetchone())
+            self.assertEqual(response.location,"/setup/first-source")
+            self.assertEqual(self.db.execute("SELECT * FROM member").fetchall(),[{"id":9,"admin":True}])
+            self.assertEqual(self.db.execute("SELECT author FROM service_consent").fetchone()["author"],9)
+            self.assertEqual(browser.get("/login?purpose=setup").status_code,403)
+
     def test_install_owner_and_resume(self):
         self.assertIsNone(issue_code(self.db))
         self.db.execute("DELETE FROM connection")

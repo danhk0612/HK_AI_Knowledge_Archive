@@ -36,9 +36,10 @@ def index():
     with connect() as db:
         if db.execute("SELECT 1 FROM installation WHERE NOT complete AND (code_hash IS NOT NULL OR session_hash IS NOT NULL)").fetchone():
             return redirect(url_for("setup"))
+        configured = db.execute("SELECT complete AND oidc_credentials IS NOT NULL AS ready FROM installation").fetchone()["ready"]
     return render_template(
         "index.html",
-        oidc=all(
+        oidc=configured or all(
             os.getenv(k)
             for k in ("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URI")
         ),

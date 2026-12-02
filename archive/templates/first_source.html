@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}첫 자료 확인 · 지식 아카이브{% endblock %}
+{% block content %}
+<h1>첫 자료 확인</h1>
+{% if first %}<p><a href="{{ url_for('source',mid=first.id) }}">수집된 첫 원문 열기</a></p>
+{% else %}
+<p>설치자 본인 확인을 마쳤습니다. @{{ bot }}에 연결한 Telegram 대화에서 <code>/consent</code>를 보낸 뒤 보관할 글을 작성하세요. 첨부 보관은 <code>/consent_files</code>로 선택합니다.</p>
+<a href="{{ url_for('first_source') }}">첫 자료 수신 확인</a>
+{% endif %}{% endblock %}

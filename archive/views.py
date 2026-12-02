@@ -1,6 +1,7 @@
+import hashlib
 import os
 import secrets
-from functools import wraps
+from functools import lru_cache, wraps
 from itertools import groupby
 
 from authlib.integrations.flask_client import OAuth
@@ -19,6 +20,8 @@ from flask import (
 from archive.access import admit, require_current_member, room_access, set_admin
 from archive.ai import Unavailable, answer
 from archive.db import connect
+from archive.credentials import unseal
+from archive.setup import digest
 from archive.lifecycle import FILES, withdraw
 from archive.topics import change_topic
 from archive.transfer import export_zip, import_zip, date_range
@@ -32,34 +35,46 @@ def listing_page():
 
 
 def register(app):
-    oauth = OAuth(app)
-    oidc = None
-    if all(
-        os.getenv(k)
-        for k in ("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URI")
-    ):
-        oidc = oauth.register(
+    @lru_cache(maxsize=1)
+    def client(client_id, client_secret):
+        return OAuth(app).register(
             "telegram",
-            client_id=os.environ["OIDC_CLIENT_ID"],
-            client_secret=os.environ["OIDC_CLIENT_SECRET"],
+            client_id=client_id,
+            client_secret=client_secret,
             server_metadata_url="https://oauth.telegram.org/.well-known/openid-configuration",
             client_kwargs={"scope": "openid profile", "code_challenge_method": "S256"},
         )
 
+    def login_settings(setup):
+        with connect() as db:
+            state = db.execute("SELECT * FROM installation").fetchone()
+        if setup:
+            identity = session.get("setup_identity")
+            if (state["complete"] or not state["oidc_credentials"] or not state["session_hash"]
+                    or digest(session.get("setup_token","")) != state["session_hash"]
+                    or identity != [state["installer_id"],state["selected_chat"],hashlib.sha256(state["oidc_credentials"]).hexdigest()]):
+                abort(403)
+        if state["oidc_credentials"] and (state["complete"] or setup):
+            return unseal(state["oidc_credentials"])
+        settings = {k:os.getenv("OIDC_"+k.upper()) for k in ("client_id","client_secret","redirect_uri")}
+        if not all(settings.values()):
+            abort(503)
+        return settings
+
     @app.get("/login")
     def login():
-        if not oidc:
-            abort(503)
+        session["setup_login"] = request.args.get("purpose") == "setup"
+        settings = login_settings(session["setup_login"])
         session["withdraw_login"] = request.args.get("purpose") == "withdraw"
-        return oidc.authorize_redirect(
-            os.environ["OIDC_REDIRECT_URI"], nonce=secrets.token_urlsafe(32)
+        return client(settings["client_id"],settings["client_secret"]).authorize_redirect(
+            settings["redirect_uri"], nonce=secrets.token_urlsafe(32)
         )
 
     @app.get("/callback")
     def callback():
-        if not oidc:
-            abort(503)
-        token = oidc.authorize_access_token()
+        setup = session.pop("setup_login", False)
+        settings = login_settings(setup)
+        token = client(settings["client_id"], settings["client_secret"]).authorize_access_token()
         claims = token.get("userinfo", {})
         user_id = str(claims.get("id", ""))
         if (
@@ -69,7 +84,23 @@ def register(app):
         ):
             abort(403)
         withdraw_only = session.pop("withdraw_login", False)
-        if not withdraw_only:
+        if setup:
+            actor, chat, fingerprint = session["setup_identity"]
+            if int(user_id) != actor:
+                abort(403, "연결 명령을 보낸 Telegram 계정으로 로그인하세요.")
+            with connect() as db:
+                row = db.execute("""SELECT oidc_credentials FROM installation WHERE NOT complete
+                      AND installer_id=%s AND selected_chat=%s AND session_hash=%s FOR UPDATE""",
+                      (actor,chat,digest(session["setup_token"]))).fetchone()
+                if not row or hashlib.sha256(row["oidc_credentials"]).hexdigest() != fingerprint:
+                    abort(403)
+                if db.execute("SELECT 1 FROM connection UNION ALL SELECT 1 FROM member LIMIT 1").fetchone():
+                    abort(409)
+                db.execute("INSERT INTO connection VALUES(true,%s)", (chat,))
+                db.execute("INSERT INTO member VALUES(%s,true)", (actor,))
+                db.execute("INSERT INTO service_consent(chat,author,terms_version) VALUES(%s,%s,1)", (chat,actor))
+                db.execute("UPDATE installation SET complete=true,session_hash=NULL,code_hash=NULL,challenge=NULL")
+        elif not withdraw_only:
             with connect() as db:
                 require_current_member(db, int(user_id))
                 admit(db, int(user_id))
@@ -79,7 +110,22 @@ def register(app):
             session["withdraw_uid"] = int(user_id)
             return redirect(url_for("withdraw_consent"))
         session["uid"] = int(user_id)
+        if setup:
+            return redirect(url_for("first_source"))
         return redirect(url_for("library"))
+
+    @app.get("/setup/first-source")
+    def first_source():
+        actor = session.get("uid")
+        if not actor:
+            abort(401)
+        with connect() as db:
+            install = db.execute("SELECT bot_username FROM installation WHERE complete AND installer_id=%s", (actor,)).fetchone()
+            if not install:
+                abort(403)
+            first = db.execute("""SELECT m.id FROM message m JOIN connection USING(chat)
+                                  WHERE author=%s AND NOT deleted ORDER BY m.id LIMIT 1""",(actor,)).fetchone()
+        return render_template("first_source.html", bot=install["bot_username"], first=first)
 
     def authenticated(fn):
         @wraps(fn)

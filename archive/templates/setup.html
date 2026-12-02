@@ -36,7 +36,19 @@
   <code>/connect@{{ state.bot_username }} {{ state.challenge }}</code>
   <button name="action" value="pair">보낸 대화 확인</button>{% endif %}
 </form>
-{% endif %}{% endif %}
+{% if state.selected_chat %}
+<h2>설치자 로그인 및 가입</h2>
+<p>BotFather의 OpenID Connect 설정에 서비스의 HTTPS 주소를 Trusted Origin으로, 아래 주소를 Redirect URI로 등록하세요.</p>
+<form method="post" class="editor">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <label class="field">콜백 주소<input name="redirect_uri" type="url" required value="https://{{ request.host }}/callback"></label>
+  <label class="field">Client ID<input name="client_id" required></label>
+  <label class="field">Client Secret<input name="client_secret" type="password" required autocomplete="off"></label>
+  <p>동의 후 저장을 허용한 자료는 연결된 대화의 아카이브에 보관됩니다. 기본 보존기간은 무기한이며 관리자가 변경할 수 있습니다. AI를 켜면 승인한 자료를 설정한 OpenAI 또는 OpenRouter 제공자에게 보내 검색·요약하고 연결된 대화의 이용자에게 답변을 제공합니다. 웹에서 동의를 철회하면 본인의 원문과 관련 파생 자료를 삭제하고 이후 수집을 차단합니다.</p>
+  <label><input type="checkbox" name="consent" value="yes" required> 서비스 이용과 위 AI 처리에 동의합니다.</label>
+  <button name="action" value="identity">Telegram 본인 확인</button>
+</form>
+{% endif %}{% endif %}{% endif %}
 {% else %}
 <form method="post" class="editor">
   <label class="field">설치 명령에 표시된 일회용 코드<input type="password" name="code" required autocomplete="off"></label>

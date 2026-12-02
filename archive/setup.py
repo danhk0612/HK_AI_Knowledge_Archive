@@ -2,6 +2,7 @@
 import hashlib
 import re
 import secrets
+from urllib.parse import urlsplit
 
 import requests
 
@@ -79,6 +80,22 @@ def register_setup(app):
                     if request.form.get("csrf") != session.get("csrf"):
                         abort(403)
                     action = request.form.get("action", "mode")
+                    if action == "identity" and state["selected_chat"]:
+                        client_id = request.form.get("client_id", "").strip()
+                        secret = request.form.get("client_secret", "").strip()
+                        uri = request.form.get("redirect_uri", "").strip()
+                        url = urlsplit(uri)
+                        if (not client_id or not secret or url.scheme != "https" or not url.hostname
+                                or url.username or url.password or url.path != "/callback" or url.query or url.fragment
+                                or request.form.get("consent") != "yes"):
+                            abort(400, "로그인 정보·HTTPS 콜백 주소와 필수 동의를 확인하세요.")
+                        encrypted = seal({"client_id":client_id,"client_secret":secret,"redirect_uri":uri})
+                        if not db.execute("""UPDATE installation SET oidc_credentials=%s WHERE NOT complete
+                                AND session_hash=%s AND installer_id=%s AND selected_chat=%s""",
+                                (encrypted,state["session_hash"],state["installer_id"],state["selected_chat"])).rowcount:
+                            abort(403)
+                        session["setup_identity"] = [state["installer_id"],state["selected_chat"], hashlib.sha256(encrypted).hexdigest()]
+                        return redirect(url_for("login", purpose="setup"))
                     if action == "bot":
                         token = request.form.get("token", "").strip()
                         api_id = request.form.get("api_id", type=int)
