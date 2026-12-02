@@ -1,12 +1,20 @@
 # AI Knowledge Archive
-한 Telegram 그룹의 지식을 보관하는 자체 호스팅 프로젝트다. 기본 설치에는 외부 서비스 자격 증명이 필요하지 않다. 실제 Telegram 수집 및 로그인은 승인된 비공개 그룹과 자격 증명을 설정한 후 사용한다.
+비공개 Telegram 그룹 또는 설치자와 봇의 1:1 대화를 보관하는 자체 호스팅 아카이브다. AI 없이도 자료 검색, 원문·첨부 열람, 주제 관리와 대화방을 사용할 수 있다.
 
 ## 설치
-Linux에서 새로 설치할 때 아래 명령이 DB 암호와 세션 키를 생성하고 서비스를 시작한다. 출력된 주소를 브라우저에서 열어 일회용 설치 코드를 입력한다. 설치 도중 코드를 분실하면 같은 Compose 프로젝트에서 `docker compose exec -T web python -m archive.setup`으로 다시 발급한다. 새 코드를 발급하면 이전 설치 화면의 권한은 만료된다. 이미 연결된 설치는 이 코드를 발급하지 않는다.
+Linux에서 새로 설치할 때 아래 명령이 DB 암호·세션 키·설정 암호화 키를 생성하고 서비스를 시작한다. 출력된 주소를 브라우저에서 열어 일회용 설치 코드를 입력한다. 설치 도중 코드를 분실하면 같은 Compose 프로젝트에서 `docker compose exec -T web python -m archive.setup`으로 다시 발급한다. 새 코드를 발급하면 이전 설치 화면의 권한은 만료된다. 이미 연결된 설치는 이 코드를 발급하지 않는다.
 
 ```sh
 sh install.sh
 ```
+
+마법사에서 다음 순서로 연결한다.
+
+1. 비공개 그룹 또는 개인 1:1 대화를 선택한다. BotFather에서 설치자 소유 봇을 만들고 봇 토큰과 Telegram API ID·해시를 입력한다.
+2. 마법사에 표시된 연결 명령을 선택한 대화에서 보낸다. 그룹 모드에서는 설치자가 그룹 관리자여야 하고 봇에도 관리자 권한이 필요하다.
+3. BotFather에서 OpenID Connect 로그인을 켜고 사이트 HTTPS 주소를 Trusted Origins에, 같은 사이트의 `/callback` 주소를 Redirect URIs에 등록한다. 마법사에 Client ID, Client Secret, 콜백 주소를 입력한다.
+4. 설치자가 같은 Telegram 계정으로 로그인해 서비스 이용과 AI 처리에 동의한다. 첫 자료 화면의 안내에 따라 수집을 시작한다.
+5. 그룹에 회원을 초대하려면 **시스템 관리 → 서비스 가입 초대**에서 가입 안내 링크를 만든다. 회원이 그룹에 참여하고 웹에서 동의한 뒤 Telegram에서 수집을 허용하고 첫 자료를 보내면 자료실에 들어갈 수 있다.
 
 ### 수동 설치
 마법사에서 입력한 봇 자격 증명은 DB에 암호화해 저장한다. 자동 설치는 `ARCHIVE_SETTINGS_KEY`를 별도로 생성한다. 수동 설치나 이전 개발판에서 마법사를 사용할 때는 `openssl rand -hex 32`로 만든 값을 이 변수에 설정하고 웹 컨테이너를 재생성한다. 이미 저장한 설정을 읽으려면 같은 키를 보관해야 한다.
@@ -27,18 +35,20 @@ curl -f http://127.0.0.1:18473/health
 
 ## 구성과 연결
 
-기본 컨테이너는 web, db, maintenance이다. maintenance가 만료 정리와 미참조 파일 정리를 수행한다. analysis 프로필은 선택 사항이다. 웹에서 날짜별 정리, 검색, 주제 편집, 원본 다운로드, 개인·공유 대화방과 관리자 화면을 제공한다. 로그인 전에는 설치 상태만 표시한다.
+자동 설치는 web, db, maintenance와 Telegram 수신기, 분석 워커를 시작한다. 수신기는 연결 설정이 완료될 때까지 기다린다. maintenance는 보존 기간이 지난 자료와 미참조 파일을 정리한다. 수동 Compose 설치에서는 필요한 프로필을 명시한다.
 
-웹 로그인과 보호된 웹 요청은 TELEGRAM_BOT_TOKEN으로 연결된 그룹의 현재 가입 상태를 조회한다. 다른 회원의 상태 조회를 보장하려면 그룹에서 봇을 관리자로 지정한다. 탈퇴·추방은 403, 조회 불가는 503을 반환한다. OIDC 코드는 OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI를 모두 설정해야 켜진다. 운영 전에 BotFather에 HTTPS callback URL을 등록하고 실제 발언자 ID 대응, 삭제 신호, 동의 정책을 시험해야 한다. 테스트용 로그인 우회 계정은 배포하지 않는다.
+그룹 모드에서는 보호된 요청마다 Telegram 그룹 가입 상태를 조회한다. 탈퇴·추방은 403, 조회 불가는 503을 반환한다. 개인 모드에서는 설치 때 연결한 계정만 접근할 수 있다. 기존 환경 변수로 제공한 봇·OIDC 설정도 지원한다.
 
-OpenRouter도 기본 비활성이다. 운영 승인 후에만 관리 화면에서 역할별 모델·허용 Provider·월간 한도·호출 예약액을 설정하고 키와 ENABLE_OPENROUTER를 설정한다. 분석 워커는 docker compose --profile analysis up -d --build로 실행한다. DAILY_HOUR 기본값은 02시, TZ 미설정 시 UTC다. 미확정 호출 결과는 예약 상태를 유지한다. 모델이나 Provider로 자동 재시도하지 않는다. 웹에 붙여넣은 대화는 원본 색인으로 보내지 않는다.
+**시스템 관리 → AI 연결**에서 OpenAI 또는 OpenRouter를 선택하고 키를 등록한 뒤 연결 사용을 켠다. 웹에서 등록한 키는 DB에 암호화되며 저장 후에는 화면에 표시되지 않는다. 역할별 모델, OpenRouter 허용 Provider, 전체·역할별 월 예산과 호출 예약액을 설정한다. 기존 서버 키를 사용하려면 키 관리에서 해당 옵션을 선택한다.
+
+비활성 기간에 쌓인 동의 이후 자료는 **AI 미처리 자료**에서 건수를 확인하고 수동으로 처리를 시작할 수 있다. 재활성화 시 자동 처리 옵션은 기본적으로 꺼져 있다. 임베딩과 요약 연결이 활성화되면 요청한 자료를 처리하고, 일반 자료는 `DAILY_HOUR`(기본 02시)에 정리한다. 예산 한도에 도달한 요청은 보류된다.
 
 ### Telegram 공개 질문
 
 Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegram-questions` 프로필에서 처리한다. 시험 운영자는 질문을 외부 AI로 보내는 데 동의한 작성자 ID를 `TELEGRAM_ASK_AUTHORS`에 쉼표로, 외부 전송을 승인한 원문을 `TELEGRAM_ASK_SOURCES`에 공백으로 구분한 `메시지ID/버전`으로 설정한다. 두 값과 embedding·telegram_chat 역할의 모델 및 예산이 필요하다. 수집 동의 뒤 새로 작성한 질문만 처리하며, 수정된 근거는 새 버전을 승인해야 다시 사용된다. 처리기 중단 중의 질문은 재생하지 않는다. 설정 후 `docker compose --profile telegram-questions up -d --build telegram-questions`로 시작한다.
 ### OpenAI 공식 API 직접 연결
 
-승인된 시험을 시작할 때 서버의 .env에 OPENAI_API_KEY와 ENABLE_OPENAI=1을 설정하고 사용하는 web 및 analysis 컨테이너를 재생성한다. 관리자 화면에서 역할마다 ‘OpenAI 공식 API’와 해당 역할을 지원하는 OpenAI 모델 ID를 선택한다. 기본 연결은 OpenRouter다. 직접 연결의 채팅 요청은 store=false로 보내며 데이터 보관 조건은 OpenAI 프로젝트 설정과 약관을 확인한다.
+역할마다 ‘OpenAI 공식 API’와 해당 역할을 지원하는 OpenAI 모델 ID를 선택한다. 직접 연결의 채팅 요청은 store=false로 보낸다. 데이터 보관 조건은 사용하는 OpenAI 프로젝트 설정과 약관을 확인한다.
 
 직접 연결에서는 응답에 실제 청구액이 없어 성공한 호출도 설정한 호출 예약액 전체를 월간 예산에서 예약 상태로 유지한다. 예약액은 청구액 추정치로 정산하지 않는다. 입력·출력 한도를 고려해 예약액을 설정한다. 임베딩 연결을 바꾸면 새 임베딩과 기존 색인이 분리되므로 기존 자료의 의미 검색에는 재색인이 필요하다.
 
@@ -71,7 +81,7 @@ DSM 역방향 프록시의 원본은 HTTPS 도메인과 443번 포트, 대상은
 
 ### Telegram 수신기 설치 (Linux/amd64)
 
-봇을 승인된 비공개 그룹의 관리자로 지정한다. 설치 폴더의 `.env`에 봇 토큰(`TELEGRAM_BOT_TOKEN`), Telegram 애플리케이션의 `TELEGRAM_API_ID`와 `TELEGRAM_API_HASH`, 수신할 그룹의 숫자 ID(`TELEGRAM_CHAT_ID`)를 저장한다. 웹의 Telegram 로그인 자격 증명은 별도로 설정한다. 기본 설치에서는 수신기가 꺼져 있다.
+봇을 승인된 비공개 그룹의 관리자로 지정한다. 설치 폴더의 `.env`에 봇 토큰(`TELEGRAM_BOT_TOKEN`), Telegram 애플리케이션의 `TELEGRAM_API_ID`와 `TELEGRAM_API_HASH`, 수신할 그룹의 숫자 ID(`TELEGRAM_CHAT_ID`)를 저장한다. 웹의 Telegram 로그인 자격 증명은 별도로 설정한다. 자동 설치에서는 마법사로 등록할 수 있다. 아래 명령은 환경 변수로 수신기를 별도 구성할 때 사용한다.
 
 ```sh
 docker compose --profile telegram up -d --build
