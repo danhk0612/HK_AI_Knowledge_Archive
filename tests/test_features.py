@@ -23,7 +23,10 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
         for client, uid in ((owner, 71), (guest, 72)):
             with client.session_transaction() as session:
                 session.update(uid=uid, csrf="fixture")
-        with patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)):
+        with (
+            patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),
+            patch("archive.views.require_current_member"),
+        ):
             path = owner.post("/rooms", data={"name": "공유방", "shared": "on", "csrf": "fixture"}).location
             def post(client, action, **fields):
                 return client.post(path, data={"action": action, "csrf": "fixture", **fields})
@@ -35,6 +38,32 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertEqual(guest.get(path).status_code, 404)
             self.assertEqual(post(guest, "post", body="차단된 글").status_code, 404)
             self.assertNotIn("차단된 글", owner.get(path).get_data(as_text=True))
+
+    def test_departed_member_session(self):
+        uid = 77
+        self.event(1, author=uid, body="가입 기록")
+        admit(self.db, uid)
+        with (
+            app.test_client() as client,
+            patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),
+            patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "fixture"}),
+            patch("archive.access.requests.post") as lookup,
+        ):
+            with client.session_transaction() as session:
+                session["uid"] = uid
+            lookup.return_value.status_code = 200
+            for status, expected in (("member", 200), ("left", 403), ("kicked", 403)):
+                lookup.return_value.json.return_value = {
+                    "ok": True, "result": {"user": {"id": uid}, "status": status}
+                }
+                response = client.get("/library")
+                self.assertEqual(response.status_code, expected)
+                if expected == 200:
+                    self.assertTrue(response.cache_control.no_store)
+                else:
+                    self.assertEqual(client.get("/file/00000000-0000-0000-0000-000000000001").status_code, 403)
+            lookup.return_value.status_code = 503
+            self.assertEqual(client.get("/admin").status_code, 503)
 
     def test_ai(self):
         self.event(1, body="합성 문서")
@@ -79,6 +108,7 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
         admit(self.db, 77)
         with (
             app.test_client() as client,
+            patch("archive.views.require_current_member"),
             patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),
         ):
             self.assertEqual(client.get("/library").status_code, 401)

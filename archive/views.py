@@ -7,6 +7,7 @@ from authlib.integrations.flask_client import OAuth
 from flask import (
     abort,
     g,
+    make_response,
     redirect,
     render_template,
     request,
@@ -15,7 +16,7 @@ from flask import (
     url_for,
 )
 
-from archive.access import admit, eligible, room_access, set_admin
+from archive.access import admit, require_current_member, room_access, set_admin
 from archive.ai import Unavailable, answer
 from archive.db import connect
 from archive.lifecycle import FILES
@@ -59,6 +60,7 @@ def register(app):
         ):
             abort(403)
         with connect() as db:
+            require_current_member(db, int(user_id))
             admit(db, int(user_id))
         session.clear()
         session.update(uid=int(user_id), csrf=secrets.token_urlsafe(32))
@@ -75,11 +77,12 @@ def register(app):
             ):
                 abort(403)
             with connect() as db:
-                if not eligible(db, actor):
-                    abort(403)
+                require_current_member(db, actor)
                 g.db = db
                 g.actor = actor
-                return fn(*args, **kwargs)
+                response = make_response(fn(*args, **kwargs))
+                response.cache_control.no_store = True
+                return response
 
         return view
 

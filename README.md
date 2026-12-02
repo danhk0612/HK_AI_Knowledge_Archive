@@ -19,7 +19,7 @@ curl -f http://127.0.0.1:18473/health
 
 기본 컨테이너는 web, db, maintenance, backup이다. maintenance가 만료 정리와 미참조 파일 정리를 수행한다. analysis 프로필은 선택 사항이다. 웹에서 날짜별 정리, 검색, 주제 편집, 원본 다운로드, 개인·공유 대화방과 관리자 화면을 제공한다. 로그인 전에는 설치 상태만 표시한다.
 
-Telegram 연결 실험은 보류되어 있다. OIDC 코드는 OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI를 모두 설정해야 켜진다. 운영 전에 BotFather에 HTTPS callback URL을 등록하고 실제 발언자 ID 대응, 삭제 신호, 동의 정책을 시험해야 한다. 테스트용 로그인 우회 계정은 배포하지 않는다.
+웹 로그인과 보호된 웹 요청은 TELEGRAM_BOT_TOKEN으로 연결된 그룹의 현재 가입 상태를 조회한다. 다른 회원의 상태 조회를 보장하려면 그룹에서 봇을 관리자로 지정한다. 탈퇴·추방은 403, 조회 불가는 503을 반환한다. OIDC 코드는 OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI를 모두 설정해야 켜진다. 운영 전에 BotFather에 HTTPS callback URL을 등록하고 실제 발언자 ID 대응, 삭제 신호, 동의 정책을 시험해야 한다. 테스트용 로그인 우회 계정은 배포하지 않는다.
 
 OpenRouter도 기본 비활성이다. 운영 승인 후에만 관리 화면에서 역할별 모델·허용 Provider·월간 한도·호출 예약액을 설정하고 키와 ENABLE_OPENROUTER를 설정한다. 분석 워커는 docker compose --profile analysis up -d --build로 실행한다. DAILY_HOUR 기본값은 02시, TZ 미설정 시 UTC다. 미확정 호출 결과는 예약 상태를 유지한다. 모델이나 Provider로 자동 재시도하지 않는다. 웹에 붙여넣은 대화는 원본 색인으로 보내지 않는다.
 
