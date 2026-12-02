@@ -14,6 +14,28 @@ from archive.web import app
 
 
 class Features(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_room_history_after_invite_and_removal(self):
+        self.event(1, author=71)
+        self.db.execute("INSERT INTO message(chat,id,version,author,deleted) VALUES(-7,2,1,72,false)")
+        for uid in (71, 72):
+            admit(self.db, uid)
+        owner, guest = app.test_client(), app.test_client()
+        for client, uid in ((owner, 71), (guest, 72)):
+            with client.session_transaction() as session:
+                session.update(uid=uid, csrf="fixture")
+        with patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)):
+            path = owner.post("/rooms", data={"name": "공유방", "shared": "on", "csrf": "fixture"}).location
+            def post(client, action, **fields):
+                return client.post(path, data={"action": action, "csrf": "fixture", **fields})
+
+            self.assertEqual(post(owner, "post", body="초대 전 기록").status_code, 302)
+            self.assertEqual(post(owner, "invite", member=72).status_code, 302)
+            self.assertIn("초대 전 기록", guest.get(path).get_data(as_text=True))
+            self.assertEqual(post(owner, "remove", member=72).status_code, 302)
+            self.assertEqual(guest.get(path).status_code, 404)
+            self.assertEqual(post(guest, "post", body="차단된 글").status_code, 404)
+            self.assertNotIn("차단된 글", owner.get(path).get_data(as_text=True))
+
     def test_ai(self):
         self.event(1, body="합성 문서")
         with self.assertRaises(Unavailable):
