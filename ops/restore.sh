@@ -4,6 +4,7 @@ set -eu
 test "$#" -eq 1
 case "$1" in *[!a-zA-Z0-9-]*|'') exit 2;; esac
 cd "/backups/$1"
+test -s archive.dump && test -s files.tar || { echo "오프라인에서 복호화한 백업을 지정하세요." >&2; exit 1; }
 sha256sum -c SHA256SUMS
 exec 9</files
 flock -n 9 || { echo "다른 복원이 진행 중입니다." >&2; exit 1; }

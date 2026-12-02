@@ -122,11 +122,13 @@ services:
       PGUSER: postgres
       PGPASSWORD: ${POSTGRES_PASSWORD}
       TZ: ${TZ:-UTC}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-90}
       BACKUP_HOUR: ${BACKUP_HOUR:-03}
     volumes:
       - socket:/var/run/postgresql
       - files:/files
       - ${BACKUP_VOLUME:-backups}:/backups
+      - ./private/backup-public:/backup-public:ro
       - ./ops:/ops:ro
     entrypoint: ["sh","/ops/daily.sh"]
     restart: unless-stopped
