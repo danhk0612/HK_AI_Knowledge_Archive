@@ -12,4 +12,4 @@ COPY archive ./archive
 COPY tests ./tests
 RUN chmod -R a+rX /app/archive /app/tests
 USER archive
-CMD ["sh","-ec","python -m archive.migrate && exec gunicorn --bind 0.0.0.0:8000 --workers 2 archive.web:app"]
+CMD ["sh","-ec","python -m archive.migrate && exec gunicorn --no-control-socket --bind 0.0.0.0:8000 --workers 2 archive.web:app"]

@@ -9,7 +9,7 @@ import requests
 import tdjson
 
 from archive.consent import receive_event
-from archive.db import connect
+from archive.db import RECEIVER_LOCK, connect
 
 
 def run():
@@ -28,7 +28,7 @@ def run():
 
     with connect() as guard:
         guard.autocommit = True
-        if not guard.execute("SELECT pg_try_advisory_lock(897666) AS acquired").fetchone()["acquired"]:
+        if not guard.execute("SELECT pg_try_advisory_lock(%s) AS acquired", (RECEIVER_LOCK,)).fetchone()["acquired"]:
             raise RuntimeError("다른 수신기가 실행 중입니다.")
         with connect() as db:
             db.execute("INSERT INTO connection VALUES(true,%s) ON CONFLICT DO NOTHING", (chat,))

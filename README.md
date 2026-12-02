@@ -1,17 +1,19 @@
 # AI Knowledge Archive
-한 Telegram 그룹의 지식을 보관하는 자체 호스팅 프로젝트다. 현재 배포는 합성 시험용이다. 서비스 접속 시 설치 상태를 확인할 수 있다.
+한 Telegram 그룹의 지식을 보관하는 자체 호스팅 프로젝트다. 기본 설치에는 외부 서비스 자격 증명이 필요하지 않다. 실제 Telegram 수집 및 로그인은 승인된 비공개 그룹과 자격 증명을 설정한 후 사용한다.
 
 ## 설치
 Docker Engine과 Compose v2 이상이 필요하다. 이 저장소를 checkout한 후 .env.example을 .env로 복사하고 POSTGRES_PASSWORD와 SESSION_KEY에 각각 독립적인 무작위 값을 설정한다. Linux에서는 생성 전에 umask 077을 적용한다. 각 값은 openssl rand -hex 32로 만들 수 있다.
 
 ```sh
 docker compose config --quiet
-docker compose up -d --build
+docker compose up -d --build --wait
 docker compose ps
 curl -f http://127.0.0.1:18473/health
 ```
 
 웹 포트와 바인딩은 WEB_PORT와 WEB_BIND로 지정한다. DB는 Compose 내부에서만 접근한다. 프로젝트명을 유지해야 재시작·업데이트에서 같은 database, files 볼륨을 사용한다. 업데이트 전 운영자의 NAS 백업 정책에 따라 DB·파일 볼륨의 일관된 복구 지점을 확보한다. 새 커밋에서 위 설치 명령을 반복한다. 웹이 시작할 때 미적용 마이그레이션을 트랜잭션으로 실행한다. 스키마가 호환되지 않는 롤백은 별도 프로젝트에 이전 코드와 백업을 함께 복원하고 철회·삭제 목록을 확인한 뒤 전환한다.
+
+/health의 database 값은 DB와 원본 테이블 접근 결과를 나타낸다. telegram 값 receiver_running은 해당 DB의 수신기가 실행 잠금을 보유하고 있다는 뜻이며, 메시지 전달 지연이나 Telegram 연결 품질까지 측정하지는 않는다.
 
 운영 데이터 사용 전 제한은 ARCHITECTURE.md, 검증 상태는 CURRENT_STATE.md와 TASKS.md에서 확인한다.
 
