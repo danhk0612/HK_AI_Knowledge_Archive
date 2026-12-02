@@ -19,6 +19,7 @@
   </article>
 {% else %}<p>검색된 자료가 없습니다.</p>{% endfor %}
 </section>
+{% include "list_pages.html" %}
 <h2>내 대화방</h2>
 {% for r in rooms %}<p><a href="/rooms/{{ r.id }}">{{ r.name }}</a></p>{% endfor %}
 <form class="room-create" method="post" action="/rooms">

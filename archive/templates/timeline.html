@@ -9,5 +9,6 @@
 {% for label,group in items|groupby('topic') %}<h3>{{ label }}</h3><div class="catalogue">
 {% for r in group %}<article class="result"><a href="/source/{{ r.id }}">{% if r.summary %}AI 요약 · {% endif %}{{ r.summary or r.body or r.kind }}</a>
 <span class="meta">원문 #{{ r.id }}</span>{% if r.sent_at %}<time datetime="{{ r.sent_at.isoformat() }}">{{ r.sent_at.strftime('%H:%M %Z') }}</time>{% endif %}</article>{% endfor %}
-</div>{% endfor %}</section>{% else %}<p>수집된 자료가 없습니다.</p>{% endfor %}
+</div>{% endfor %}</section>{% else %}<p>이 페이지에 원문 자료가 없습니다.</p>{% endfor %}
+{% include "list_pages.html" %}
 {% endblock %}

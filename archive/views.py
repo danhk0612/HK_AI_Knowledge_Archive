@@ -24,6 +24,13 @@ from archive.topics import change_topic
 from archive.transfer import export_zip, import_zip, date_range
 
 
+def listing_page():
+    page = request.args.get("page", 1, type=int)
+    if not 1 <= page <= 2**31 - 1:
+        abort(400)
+    return page
+
+
 def register(app):
     oauth = OAuth(app)
     oidc = None
@@ -188,31 +195,36 @@ def register(app):
     @app.get("/timeline")
     @authenticated
     def timeline():
+        page = listing_page()
         rows = g.db.execute("""SELECT m.*,coalesce(t.name,'미분류') topic,c.summary,
             coalesce(to_char(m.sent_at,'YYYY-MM-DD'),'날짜 미상') AS day FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
-            WHERE NOT deleted ORDER BY m.sent_at DESC NULLS LAST,m.id DESC LIMIT 200""").fetchall()
+            WHERE NOT deleted ORDER BY m.sent_at DESC NULLS LAST,m.id DESC LIMIT 201 OFFSET %s""",
+            ((page - 1) * 200,)).fetchall()
         days = [
-            (day, list(items)) for day, items in groupby(rows, key=lambda r: r["day"])
+            (day, list(items)) for day, items in groupby(rows[:200], key=lambda r: r["day"])
         ]
+        discussions = g.db.execute(
+            "SELECT d.day,t.name,d.summary,ARRAY(SELECT id FROM discussion_source WHERE discussion=d.id ORDER BY id) sources FROM discussion d JOIN topic t ON t.id=d.topic ORDER BY d.day DESC,d.id DESC LIMIT 101 OFFSET %s",
+            ((page - 1) * 100,),
+        ).fetchall()
         return render_template(
-            "timeline.html",
-            days=days,
-            discussions=g.db.execute(
-                "SELECT d.day,t.name,d.summary,ARRAY(SELECT id FROM discussion_source WHERE discussion=d.id ORDER BY id) sources FROM discussion d JOIN topic t ON t.id=d.topic ORDER BY d.day DESC LIMIT 100"
-            ).fetchall(),
+            "timeline.html", days=days, discussions=discussions[:100], page=page,
+            more=len(rows) > 200 or len(discussions) > 100, filters={},
         )
 
     @app.get("/library")
     @authenticated
     def library():
+        page = listing_page()
+        filters = {k: request.args[k] for k in ("q", "kind", "topic", "date", "tag") if request.args.get(k)}
         rows = g.db.execute(
             """SELECT m.*, t.name topic FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
             WHERE NOT deleted AND strpos(lower(coalesce(body,'')),lower(%s))>0
             AND (%s='' OR kind=%s) AND (%s='' OR t.name=%s)
             AND (nullif(%s,'')::date IS NULL OR sent_at::date=nullif(%s,'')::date)
-            AND (%s='' OR %s=ANY(t.tags)) ORDER BY sent_at DESC NULLS LAST,id DESC LIMIT 100""",
+            AND (%s='' OR %s=ANY(t.tags)) ORDER BY sent_at DESC NULLS LAST,id DESC LIMIT 101 OFFSET %s""",
             (
                 request.args.get("q", ""),
                 *(
@@ -220,6 +232,7 @@ def register(app):
                     for key in ("kind", "topic", "date", "tag")
                     for v in [request.args.get(key, "")] * 2
                 ),
+                (page - 1) * 100,
             ),
         ).fetchall()
         rooms = g.db.execute(
@@ -228,7 +241,8 @@ def register(app):
             ORDER BY id""",
             (g.actor, g.actor),
         ).fetchall()
-        return render_template("library.html", rows=rows, rooms=rooms)
+        return render_template("library.html", rows=rows[:100], rooms=rooms,
+                               page=page, more=len(rows) > 100, filters=filters)
 
     @app.get("/source/<int:mid>")
     @authenticated

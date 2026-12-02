@@ -1,5 +1,7 @@
 import contextlib
 import json
+import re
+from html import unescape
 from io import BytesIO
 import unittest
 from unittest.mock import patch
@@ -17,6 +19,32 @@ from archive.web import app
 
 
 class Features(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_older_library_and_timeline_pages(self):
+        self.db.execute("""INSERT INTO message(chat,id,version,author,body,deleted)
+            SELECT -7,n,1,71,CASE WHEN n<=201 THEN 'fixture' ELSE 'other' END,false
+            FROM generate_series(1,202) n""")
+        admit(self.db, 71)
+        with (app.test_client() as client,
+              patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            with client.session_transaction() as session:
+                session["uid"] = 71
+            for path, last_page in (("/library?q=fixture", 3), ("/timeline", 2)):
+                for page in range(1, last_page + 1):
+                    response = client.get(path)
+                    self.assertEqual(response.status_code, 200)
+                    html = response.get_data(as_text=True)
+                    next_link = re.search(r'rel="next" href="([^"]+)"', html)
+                    if page < last_page:
+                        self.assertNotIn('href="/source/1"', html)
+                        path = unescape(next_link[1])
+                        if path.startswith("/library"):
+                            self.assertIn("q=fixture", path)
+                    else:
+                        self.assertIn('href="/source/1"', html)
+                        self.assertIn('rel="prev"', html)
+                        self.assertIsNone(next_link)
+
     def test_room_history_after_invite_and_removal(self):
         self.event(1, author=71)
         self.db.execute("INSERT INTO message(chat,id,version,author,deleted) VALUES(-7,2,1,72,false)")
