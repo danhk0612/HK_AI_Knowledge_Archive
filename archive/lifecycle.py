@@ -63,6 +63,8 @@ def apply(
     ).fetchone()
     if old and (old["deleted"] or (not deleted and old["version"] >= version)):
         return False
+    if deleted and old:
+        version = max(version, old["version"])
     db.execute(
         "DELETE FROM discussion WHERE id IN (SELECT discussion FROM discussion_source WHERE chat=%s AND id=%s)",
         key,

@@ -108,4 +108,6 @@ def receive_event(db, event, chat, send):
     elif (kind == "updateDeleteMessages" and event["chat_id"] == chat
           and event["is_permanent"] and not event["from_cache"]):
         for mid in event["message_ids"]:
-            remove_group_message(db, chat, mid)
+            # A permanent deletion can precede the source during reconnect replay.
+            # Keep only the message key so later delivery or ZIP import cannot revive it.
+            apply(db, chat, mid, 0, deleted=True)

@@ -3,7 +3,7 @@ from io import BytesIO
 
 import test_archive
 
-from archive.consent import group_text, remove_group_message
+from archive.consent import group_text, receive_event, remove_group_message
 from archive.consent_files import queue_file, finish_file
 from archive.lifecycle import withdraw
 from archive.ingest import expire, receive
@@ -11,6 +11,23 @@ from archive.lifecycle import reconcile
 
 
 class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_delete_before_source_replay(self):
+        self.db.execute("INSERT INTO collection_consent(chat,author,command_id) VALUES(-7,7,1)")
+        deletion = {"@type": "updateDeleteMessages", "chat_id": -7, "message_ids": [12],
+                    "is_permanent": True, "from_cache": False}
+        def deliver(event):
+            receive_event(self.db, event, -7, lambda *args, **kwargs: self.fail("unexpected TDLib request"))
+        for ignored in ({"from_cache": True}, {"is_permanent": False}, {"chat_id": -8}):
+            deliver({**deletion, **ignored})
+        self.assertIsNone(self.db.execute("SELECT 1 FROM message").fetchone())
+        deliver(deletion)
+        deliver({"@type": "updateNewMessage", "message": {
+            "chat_id": -7, "id": 12, "date": 1700000000, "sender_id": {"user_id": 7},
+            "content": {"@type": "messageText", "text": {"text": "지연된 원문"}}}})
+        deliver(deletion)
+        self.assertEqual(self.db.execute("SELECT deleted,author,body,metadata FROM message").fetchall(),
+                         [{"deleted": True, "author": None, "body": None, "metadata": None}])
+
     def test_personal_consent_boundary(self):
         def deliver(mid, body, author=7, new=True, **fields):
             msg = {"chat_id": -7, "id": mid, "date": 1700000000,
