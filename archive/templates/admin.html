@@ -42,9 +42,24 @@
 {% if action == 'import' %}<label class="field">아카이브 ZIP<input type="file" name="archive" accept=".zip" required></label>{% endif %}
 <div class="actions"><button>{{ label }}</button></div></form>
 {% endfor %}
+<h3>Telegram Desktop 대화 가져오기</h3>
+<p>Telegram Desktop에서 연결된 대화를 JSON 형식으로 내보내세요. 첨부도 옮기려면 result.json과 미디어 폴더를 함께 ZIP으로 압축하세요.</p>
+<form method="post" enctype="multipart/form-data" class="paper form-grid" id="desktop-import">
+<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="action" value="desktop_import">
+<label class="field">대화 파일<input type="file" name="archive" accept=".json,.zip" required></label>
+<label class="field">시작일<input type="date" name="start"></label><label class="field">종료일 (당일 포함)<input type="date" name="end"></label>
+<label><input type="checkbox" name="attachments" value="yes"> 첨부 파일 포함</label>
+<button type="button" id="preview-desktop">미리보기</button><p role="status" id="desktop-summary"></p>
+<div id="desktop-confirm" hidden><p class="warning">가입 전 대화와 동의하지 않은 참여자의 메시지도 가져옵니다. 선택한 첨부와 본문은 이 아카이브를 이용하는 회원이 열람할 수 있습니다.</p>
+<label><input type="checkbox" name="confirmed" value="yes" required> 경고를 확인했습니다.</label> <button>가져오기 실행</button></div></form>
+{% set imported=session.pop('desktop_result',none) %}{% if imported %}<p role="status">{{ imported.name }} · 가져옴 {{ imported.added }}건 · 중복 {{ imported.duplicate }}건 · 제외 {{ imported.excluded }}건 · 삭제 여부 식별 불가 {{ imported.uncertain or 0 }}건 · 미지원 {{ imported.unsupported }}건 · 누락 첨부 {{ imported.missing }}건</p>{% endif %}
+<script src="{{ url_for('static', filename='desktop-import.js') }}" defer></script>
 <h2>원본 자료 보존 기간</h2><form class="room-create" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">보존 일수 (비우면 무기한)<input type="number" min="1" max="365000" name="days"></label><button name="action" value="retention">보존 기간 적용</button></form>
 <h2>AI 연결</h2>
+<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<p>이전 모델로 색인된 자료 {{ outdated.n }}건 · 재색인 대기 {{ outdated.queued }}건</p>
+<button name="action" value="reindex" {% if not analysis_control.ready or outdated.n == outdated.queued %}disabled{% endif %}>현재 모델로 재색인</button></form>
 {% for conn in gateways %}<form class="paper form-grid" method="post">
 <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="gateway" value="{{ conn.name }}">
 <h3>{{ 'OpenAI 공식 API' if conn.name == 'openai' else 'OpenRouter' }}</h3>

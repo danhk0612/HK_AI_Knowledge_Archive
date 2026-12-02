@@ -4,7 +4,7 @@
 <h1>전체 채팅</h1>
 <p><a href="{{ url_for('summaries') }}">날짜별 요약 보기</a></p>
 <form method="get" role="search">
-<div class="search"><label class="field">본문·파일명<input type="search" name="q" value="{{ filters.q }}"></label><button class="primary">검색</button></div>
+<div class="search"><label class="field">채팅·파일명·문서 본문<input type="search" name="q" value="{{ filters.q }}"></label><button class="primary">검색</button></div>
 <div class="filters">
 <label class="field">작성자<select name="author"><option value="">전체</option>{% for a in authors %}<option value="{{ a.author }}" {% if filters.author==a.author|string %}selected{% endif %}>{{ a.name or '회원' }} #{{ a.author }}</option>{% endfor %}</select></label>
 <label class="field">유형<select name="kind"><option value="">전체</option>{% for k in kinds %}<option {% if filters.kind==k.kind %}selected{% endif %}>{{ k.kind }}</option>{% endfor %}</select></label>

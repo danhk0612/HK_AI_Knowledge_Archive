@@ -43,6 +43,7 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
             listener.autocommit = True
             listener.execute("LISTEN telegram_question")
             worker.execute(sql.SQL("SET search_path TO {},public").format(schema))
+            worker.execute("SELECT pg_advisory_lock(897668)")
             receive_event(self.db, event, -7, None)
             self.assertFalse(list(listener.notifies(timeout=0.1)))
             self.db.rollback()

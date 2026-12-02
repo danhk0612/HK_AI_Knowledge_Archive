@@ -3,9 +3,8 @@
 {% block content %}
 <h1>첫 자료 확인</h1>
 <p role="status">{% if not install.ready %}Telegram 수신기를 연결하고 있습니다. 준비가 끝난 후 메시지를 보내세요.
-{% elif install.text_ok or install.files_ok %}수집 동의를 확인했습니다. 첫 자료를 기다리고 있습니다.
-{% else %}수신기가 준비됐습니다. 아직 수집 동의 명령을 확인하지 못했습니다.{% endif %}</p>
-<p>@{{ install.bot_username }}{% if install.chat_mode=='personal' %}와의 개인 대화{% else %}이 연결된 비공개 그룹{% endif %}에서 설치자 계정으로 <code>/consent</code>를 보내고, 별도 메시지로 보관할 글을 작성하세요. 첨부는 <code>/consent_files</code>를 보낸 뒤 올리세요.</p>
+{% else %}수신기가 준비됐습니다. 첫 자료를 기다리고 있습니다.{% endif %}</p>
+<p>@{{ install.bot_username }}{% if install.chat_mode=='personal' %}와의 개인 대화{% else %}이 연결된 비공개 그룹{% endif %}에서 설치자 계정으로 보관할 글이나 첨부 하나를 보내세요.</p>
 {% if checking %}<p role="status">이미 보낸 메시지를 다시 확인하도록 요청했습니다. 잠시 후 수신 확인을 눌러주세요.</p>{% endif %}
 <form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="primary">첫 자료 수신 확인</button></form>
 {% endblock %}

@@ -11,6 +11,7 @@ import requests
 import tdjson
 
 from archive.consent import receive_event
+from archive.commands import COMMANDS
 from archive.db import RECEIVER_LOCK, connect
 from archive.credentials import telegram_settings
 
@@ -78,7 +79,7 @@ def first_source_ids(db,chat,token):
     owner = db.execute("""SELECT i.installer_id,c.accepted_at FROM installation i
         JOIN service_consent c ON c.chat=i.selected_chat AND c.author=i.installer_id AND c.terms_version=1
         WHERE i.complete AND i.selected_chat=%s AND NOT EXISTS
-        (SELECT 1 FROM message WHERE chat=i.selected_chat AND author=i.installer_id AND NOT deleted)""",
+        (SELECT 1 FROM message WHERE chat=i.selected_chat AND author=i.installer_id AND NOT deleted AND NOT desktop)""",
         (chat,)).fetchone()
     if not owner:
         return None,[]
@@ -165,7 +166,7 @@ def listen(chat, token, api_id, api_hash,revision,guard):
                 with connect() as db:
                     if db.execute("SELECT receiver_revision FROM installation FOR SHARE").fetchone()["receiver_revision"] == revision:
                         # Replayed setup messages must never publish a second AI question.
-                        if not event["content"].get("text",{}).get("text","").lower().startswith("/ask"):
+                        if not event["content"].get("text",{}).get("text","").lower().startswith(("/ask","/help")):
                             receive_event(db,{"@type":"updateNewMessage","message":event},chat,send)
             request_first()
             continue
@@ -205,6 +206,8 @@ def listen(chat, token, api_id, api_hash,revision,guard):
             pending.clear()
             guard.execute("SELECT pg_advisory_lock(897670)")
             ready = True
+            send("setCommands", scope={"@type":"botCommandScopeChat","chat_id":chat}, language_code="",
+                 commands=[{"@type":"botCommand","command":key,"description":value} for key,value in COMMANDS.items()])
             with connect() as db:
                 first_owner,first_ids = first_source_ids(db,chat,token)
             request_first()

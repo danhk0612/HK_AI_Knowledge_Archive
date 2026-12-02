@@ -5,6 +5,7 @@ import os
 import requests
 
 from archive.lifecycle import LOCK, apply
+from archive.commands import addressed_to_bot, send_text, show_help
 from archive.consent_files import queue_file, finish_file, eligible_source, source_metadata
 
 
@@ -82,6 +83,29 @@ def remove_group_message(db, chat, mid):
         apply(db, chat, mid, row["version"], deleted=True)
 
 
+def structured(db,msg,new):
+    content = msg["content"]
+    kind = {"messageLocation":"location","messageContact":"contact"}.get(content["@type"])
+    if not kind or not eligible_source(msg) or not consented_source(db,msg):
+        return False
+    chat, mid = msg["chat_id"],msg["id"]
+    values = content[kind]
+    fields = ("latitude","longitude") if kind == "location" else ("first_name","last_name","phone_number")
+    metadata = source_metadata(msg) or {}
+    metadata[kind] = {field:values[field] for field in fields if field in values}
+    version = max(msg["date"],msg.get("edit_date",0))
+    if not new:
+        db.execute("SELECT pg_advisory_xact_lock(%s)",(LOCK,))
+        old = db.execute("SELECT version,kind,metadata FROM message WHERE chat=%s AND id=%s AND NOT deleted",
+                         (chat,mid)).fetchone()
+        if not old or (old["kind"] == kind and old["metadata"] == metadata):
+            return False
+        version = max(version,old["version"]+1)
+    return apply(db,chat,mid,version,author=msg["sender_id"]["user_id"],
+                 sent_at=datetime.fromtimestamp(msg["date"],UTC),kind=kind,
+                 body="위치 공유" if kind=="location" else "연락처 공유",metadata=metadata)
+
+
 def receive_event(db, event, chat, send):
     """Consume events for the selected group from the authenticated TDLib client."""
     kind = event["@type"]
@@ -97,13 +121,21 @@ def receive_event(db, event, chat, send):
         msg = event["message"]
         if msg["chat_id"] == chat:
             if msg["content"]["@type"] == "messageText":
+                if eligible_source(msg) and not msg.get("edit_date") and show_help(db,msg,send):
+                    return
                 if group_text(db, msg, new=True) and not msg.get("edit_date"):
                     command = msg["content"]["text"]["text"].split(maxsplit=1)
                     if len(command) == 2 and command[0].lower().split("@", 1)[0] == "/ask":
+                        worker = db.execute("""SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted
+                            AND classid=0 AND objid=897668 AND objsubid=1
+                            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())""").fetchone()
+                        if not worker and addressed_to_bot(db,command[0]):
+                            send_text(send,chat,"Telegram AI 질문 연결이 꺼져 있습니다. 전체 채팅에서 자료를 검색할 수 있습니다.")
                         db.execute("SELECT pg_notify('telegram_question', %s)",
                                    (f"{chat}/{msg['id']}/{msg['date']}",))
             elif consented_source(db,msg):
-                queue_file(db, msg, send, new=True)
+                if not structured(db,msg,True):
+                    queue_file(db, msg, send, new=True)
     elif kind == "updateMessageContent" and event["chat_id"] == chat:
         mid = event["message_id"]
         if db.execute("SELECT 1 FROM ai_source WHERE chat=%s AND id=%s",(chat,mid)).fetchone():
@@ -116,7 +148,9 @@ def receive_event(db, event, chat, send):
         if not consented_source(db,event):
             remove_group_message(db, chat, event["id"])
         elif event["content"]["@type"] != "messageText":
-            if not queue_file(db, event, send, new=False):
+            if event["content"]["@type"] in ("messageLocation","messageContact") and eligible_source(event):
+                structured(db,event,False)
+            elif not queue_file(db, event, send, new=False):
                 remove_group_message(db, chat, event["id"])
         elif not eligible_source(event) or event["content"]["text"]["text"] in ("/consent", "/consent_files"):
             remove_group_message(db, chat, event["id"])

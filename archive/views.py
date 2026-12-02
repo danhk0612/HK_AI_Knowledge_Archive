@@ -23,6 +23,8 @@ from flask import (
 
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
 from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, refresh_analysis, request_backlog
+from archive.desktop import desktop_import
+from archive.commands import COMMANDS
 from archive.db import ANALYSIS_LOCK, connect
 from archive.credentials import unseal
 from archive.setup import bot_form, digest, oidc_form, telegram
@@ -73,6 +75,11 @@ def register(app):
         if state["generation"] or not all(settings.values()):
             abort(503)
         return settings
+
+    def grant_collection(db, chat, actor):
+        for table in ("collection_consent", "attachment_consent"):
+            db.execute(f"INSERT INTO {table} (chat,author,command_id) VALUES(%s,%s,0) ON CONFLICT DO NOTHING",
+                       (chat,actor))
 
     def save_display_name(db, actor, name):
         if name:
@@ -148,6 +155,7 @@ def register(app):
                 db.execute("INSERT INTO connection VALUES(true,%s)", (chat,))
                 db.execute("INSERT INTO member VALUES(%s,true)", (actor,))
                 db.execute("INSERT INTO service_consent(chat,author,terms_version) VALUES(%s,%s,1)", (chat,actor))
+                grant_collection(db, chat, actor)
                 save_display_name(db, actor, name)
                 db.execute("UPDATE installation SET complete=true,session_hash=NULL,code_hash=NULL,challenge=NULL")
         generation = session.get("generation",0)
@@ -181,7 +189,7 @@ def register(app):
                 WHERE i.complete AND i.installer_id=%s""",(actor,)).fetchone()
             if not install:
                 abort(403)
-            first = db.execute("""SELECT id FROM message WHERE chat=%s AND author=%s AND NOT deleted
+            first = db.execute("""SELECT id FROM message WHERE chat=%s AND author=%s AND NOT deleted AND NOT desktop
                                   ORDER BY id LIMIT 1""",(install["selected_chat"],actor)).fetchone()
             if first:
                 return redirect(url_for("timeline"))
@@ -223,7 +231,7 @@ def register(app):
                     if db.execute("""SELECT 1 FROM installation i JOIN service_consent c
                             ON c.author=i.installer_id AND c.chat=i.selected_chat WHERE i.complete AND i.installer_id=%s
                             AND NOT EXISTS(SELECT 1 FROM message WHERE chat=i.selected_chat AND author=i.installer_id
-                                           AND NOT deleted)""",(actor,)).fetchone():
+                                           AND NOT deleted AND NOT desktop)""",(actor,)).fetchone():
                         return redirect(url_for("first_source"))
                     try:
                         g.is_admin = require_current_member(db, actor)
@@ -238,6 +246,11 @@ def register(app):
                 return response
 
         return view
+
+    @app.get("/telegram-guide")
+    @authenticated
+    def telegram_guide():
+        return render_template("telegram_guide.html", commands=COMMANDS)
 
     @app.route("/join", methods=["GET","POST"])
     def join():
@@ -259,6 +272,7 @@ def register(app):
             if request.method == "POST":
                 db.execute("""INSERT INTO service_consent(chat,author,terms_version) VALUES(%s,%s,1)
                               ON CONFLICT DO NOTHING""",(chat,actor))
+                grant_collection(db, chat, actor)
             agreed = db.execute("SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1",
                                 (chat,actor)).fetchone()
             if agreed and eligible(db,actor):
@@ -371,6 +385,12 @@ def register(app):
                     selected_chat=%s,chat_mode=coalesce(chat_mode,'group'),receiver_revision=receiver_revision+1,
                     session_revision=session_revision+%s""",(encrypted,bot["username"],chat,int(changed_bot)))
                 return redirect(url_for("admin"))
+            if form.get("action") == "reindex":
+                if not g.db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]:
+                    abort(400,"AI 연결과 모델을 먼저 설정하세요.")
+                g.db.execute("""UPDATE classification c SET reindex_requested=true FROM outdated_embedding o
+                    WHERE (c.chat,c.id)=(o.chat,o.id) AND NOT c.reindex_requested""")
+                return redirect(url_for("admin"))
             if form.get("action") in ("backlog_options","backlog_run"):
                 control = g.db.execute("SELECT * FROM analysis_control FOR UPDATE").fetchone()
                 if form["action"] == "backlog_options":
@@ -418,6 +438,25 @@ def register(app):
                     expires_at=excluded.expires_at""",(digest(key),group_url,expires))
                 session["service_link"] = f"{origin.scheme}://{origin.netloc}" + url_for("service_invite", token=key)
                 return redirect(url_for("admin"))
+            if form.get("action") in ("desktop_preview", "desktop_import"):
+                start,end = date_range(form)
+                files = form.get("attachments") == "yes"
+                upload = request.files.get("archive")
+                if not upload:
+                    abort(400,"내보낸 JSON 또는 ZIP을 선택하세요.")
+                fingerprint = hashlib.file_digest(upload.stream,"sha256").hexdigest()
+                upload.stream.seek(0)
+                identity = [fingerprint,form.get("start",""),form.get("end",""),files,g.actor]
+                saving = form["action"] == "desktop_import"
+                if saving and (form.get("confirmed") != "yes" or session.get("desktop_preview") != identity):
+                    abort(400,"같은 파일과 옵션으로 미리본 뒤 경고를 확인하세요.")
+                result = desktop_import(g.db,upload.stream,start,end,files,save=saving)
+                if saving:
+                    session.pop("desktop_preview",None)
+                    session["desktop_result"] = result
+                    return redirect(url_for("admin"))
+                session["desktop_preview"] = identity
+                return result
             if form.get("action") in ("export", "import"):
                 start, end = date_range(form)
                 files = form.get("attachments") == "yes"
@@ -484,6 +523,7 @@ def register(app):
         return render_template(
             "admin.html",
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
+            outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
             source_counts=g.db.execute("""SELECT count(*) total,count(*) FILTER(WHERE s.id IS NULL) excluded
                 FROM message m JOIN connection USING(chat) LEFT JOIN ai_source s ON (s.chat,s.id)=(m.chat,m.id)
                 WHERE NOT m.deleted""").fetchone(),
@@ -531,7 +571,7 @@ def register(app):
         if "q" in filters:
             where.append("""(strpos(lower(m.body),lower(%s))>0 OR EXISTS(
                 SELECT 1 FROM attachment a WHERE (a.chat,a.id)=(m.chat,m.id)
-                AND strpos(lower(a.filename),lower(%s))>0))""")
+                AND strpos(lower(concat_ws(' ',a.filename,a.search_text)),lower(%s))>0))""")
             params.extend([filters["q"]]*2)
         for key,column in (("kind","m.kind"),("author","m.author::text")):
             if key in filters:
@@ -541,7 +581,8 @@ def register(app):
         count = g.db.execute("SELECT count(*) n"+source,params).fetchone()["n"]
         pages = max(1,(count+size-1)//size)
         page = min(page,pages)
-        rows = g.db.execute("""SELECT m.id,m.sent_at,m.kind,m.author,m.body,m.file_status,p.name,
+        rows = g.db.execute("""SELECT m.id,m.sent_at,m.kind,m.author,m.body,m.file_status,
+            coalesce(p.name,m.metadata->>'sender') name,
             ARRAY(SELECT filename FROM attachment a WHERE (a.chat,a.id)=(m.chat,m.id) ORDER BY filename) files"""
             +source+" ORDER BY "+order[sort]+" LIMIT %s OFFSET %s",[*params,size,(page-1)*size]).fetchall()
         authors = g.db.execute("""SELECT DISTINCT m.author,p.name FROM message m JOIN connection USING(chat)
@@ -586,10 +627,10 @@ def register(app):
             """SELECT m.*, t.name topic, f.filenames FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
             LEFT JOIN (
-                SELECT chat,id,string_agg(filename,E'\\n' ORDER BY filename) filenames
+                SELECT chat,id,string_agg(filename,E'\\n' ORDER BY filename) filenames,string_agg(search_text,' ') document_text
                 FROM attachment GROUP BY chat,id
             ) f ON f.chat=m.chat AND f.id=m.id
-            WHERE NOT deleted AND strpos(lower(concat_ws(E'\\n',m.body,f.filenames)),lower(%s))>0
+            WHERE NOT deleted AND strpos(lower(concat_ws(E'\\n',m.body,f.filenames,f.document_text)),lower(%s))>0
             AND (%s='' OR kind=%s) AND (%s='' OR t.name=%s)
             AND (nullif(%s,'')::date IS NULL OR sent_at::date=nullif(%s,'')::date)
             AND (%s='' OR %s=ANY(t.tags)) ORDER BY sent_at DESC NULLS LAST,id DESC LIMIT 101 OFFSET %s""",
@@ -619,7 +660,7 @@ def register(app):
     @authenticated
     def source(mid):
         row = g.db.execute(
-            """SELECT m.*,p.name author_name,t.name topic,t.tags,c.summary FROM message m
+            """SELECT m.*,coalesce(p.name,m.metadata->>'sender') author_name,t.name topic,t.tags,c.summary FROM message m
                LEFT JOIN member_profile p ON p.id=m.author LEFT JOIN classification c ON (m.chat,m.id)=(c.chat,c.id)
                LEFT JOIN topic t ON t.id=c.topic WHERE m.id=%s AND NOT m.deleted""", (mid,)
         ).fetchone()

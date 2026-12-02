@@ -53,13 +53,16 @@ def export_zip(db, start, end, include_files, root=FILES):
         with ZipFile(stream, "w") as output:
             records = []
             for row in db.execute(
-                """SELECT id,version,author,sent_at,kind,body,metadata,file_status FROM message
+                """SELECT id,version,author,sent_at,kind,body,metadata,file_status,desktop FROM message
                    WHERE chat=%s AND NOT deleted AND (%s::timestamptz IS NULL OR sent_at >= %s)
                    AND (%s::timestamptz IS NULL OR sent_at < %s) ORDER BY id""",
                 (chat, start, start, end, end),
             ):
                 row["sent_at"] = row["sent_at"].isoformat() if row["sent_at"] else None
                 row["files"] = []
+                if row["desktop"]:
+                    row["origins"] = [r["fingerprint"] for r in db.execute(
+                        "SELECT fingerprint FROM desktop_origin WHERE chat=%s AND id=%s",(chat,row["id"]))]
                 if include_files:
                     for item in db.execute("SELECT object_key,filename,digest FROM attachment WHERE chat=%s AND id=%s",
                                            (chat, row["id"])):
@@ -107,15 +110,30 @@ def import_zip(db, stream, start, end, include_files, root=FILES):
 
 def add_record(db, archive, chat, row, ts, include_files, root):
     mid, author, version = (row[k] for k in ("id","author","version"))
+    desktop = row.get("desktop") is True
+    if desktop and author is None:
+        return False
     if any(type(n) is not int or not 0 < n < 2**63 for n in (mid, author, version)):
         raise ValueError
     if not isinstance(row["body"], str) or not isinstance(row["kind"], str) or not isinstance(row["files"], list):
         raise ValueError
     table = "collection_consent" if row["kind"] == "text" else "attachment_consent"
-    if not db.execute(f"SELECT 1 FROM {table} WHERE chat=%s AND author=%s AND command_id<%s",
-                      (chat,author,mid)).fetchone():
+    if not db.execute(f"SELECT 1 FROM {table} WHERE chat=%s AND author=%s AND command_id<%s "
+                      "AND (command_id>0 OR EXISTS (SELECT 1 FROM service_consent WHERE chat=%s AND author=%s "
+                      "AND terms_version=1 AND accepted_at<=%s))",
+                      (chat,author,mid,chat,author,ts)).fetchone():
         return False
     files = row["files"] if include_files else []
+    origins = row.get("origins",[]) if desktop else []
+    if desktop:
+        if not origins or any(not isinstance(s,str) or len(s)!=64 for s in origins):
+            raise ValueError
+        mapped = db.execute("SELECT id FROM desktop_origin WHERE chat=%s AND fingerprint=ANY(%s) LIMIT 1",
+                            (chat,origins)).fetchone()
+        if mapped:
+            mid = mapped["id"]
+        elif mid >= 2**62:
+            mid = db.execute("SELECT nextval('desktop_message_id') id").fetchone()["id"]
     existing = db.execute(
         """SELECT author,version,sent_at,kind,body,metadata,file_status,deleted,
                   EXISTS (SELECT 1 FROM attachment a WHERE a.chat=m.chat AND a.id=m.id) AS has_files
@@ -145,7 +163,9 @@ def add_record(db, archive, chat, row, ts, include_files, root):
         "SELECT filename,digest FROM attachment WHERE chat=%s AND id=%s", (chat,mid)))
     if digests != sorted((f["name"], f["sha256"]) for f in files):
         raise ValueError
-    status = "ready" if files else ("unavailable" if row["kind"] != "text" else None)
-    db.execute("UPDATE message SET file_status=%s,metadata=%s WHERE chat=%s AND id=%s",
-               (status, Jsonb(row["metadata"]) if row["metadata"] is not None else None, chat,mid))
+    status = "ready" if files else ("unavailable" if row["file_status"] or row["files"] else None)
+    db.execute("UPDATE message SET file_status=%s,metadata=%s,desktop=%s WHERE chat=%s AND id=%s",
+               (status, Jsonb(row["metadata"]) if row["metadata"] is not None else None,desktop,chat,mid))
+    for fingerprint in origins:
+        db.execute("INSERT INTO desktop_origin VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(chat,fingerprint,mid))
     return True

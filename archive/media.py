@@ -7,12 +7,14 @@ from archive.lifecycle import FILES
 def searchable_text(db, row, invoke, root=FILES):
     parts = [row["body"] or ""]
     for item in db.execute(
-        "SELECT filename,object_key FROM attachment WHERE chat=%s AND id=%s",
+        "SELECT filename,object_key,search_text FROM attachment WHERE chat=%s AND id=%s",
         (row["chat"], row["id"]),
     ).fetchall():
         path = root / f"{item['object_key']}.blob"
         suffix = Path(item["filename"]).suffix.lower()
-        if suffix in (".txt", ".md", ".csv", ".tsv", ".json"):
+        if item["search_text"]:
+            parts.append(item["search_text"])
+        elif suffix in (".txt", ".md", ".csv", ".tsv", ".json"):
             with path.open("rb") as stream:
                 parts.append(stream.read(32000).decode("utf-8", errors="replace"))
         elif row["kind"] == "photo" and path.stat().st_size <= 4 * 1024 * 1024:

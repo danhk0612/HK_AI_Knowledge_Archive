@@ -27,7 +27,11 @@ class Setup(ArchiveFixture, unittest.TestCase):
             self.assertEqual(browser.post("/join",data={"csrf":"fixture"}).status_code,403)
             self.assertEqual(browser.post("/join",data={"csrf":"fixture","consent":"yes"}).status_code,200)
             self.assertIsNone(self.db.execute("SELECT 1 FROM member").fetchone())
-            self.event(1,author=9,body="첫 원문")
+            ts = self.db.execute("SELECT ceil(extract(epoch FROM clock_timestamp()))::bigint AS ts").fetchone()["ts"]
+            msg = {"id":1,"chat_id":-7,"sender_id":{"user_id":9},"date":ts,
+                   "content":{"@type":"messageText","text":{"text":"첫 원문"}}}
+            self.assertTrue(group_text(self.db,msg,new=True))
+            self.assertIsNotNone(self.db.execute("SELECT 1 FROM attachment_consent WHERE author=9").fetchone())
             membership.side_effect = Forbidden()
             self.assertEqual(browser.get("/join").status_code,403)
             membership.side_effect = None

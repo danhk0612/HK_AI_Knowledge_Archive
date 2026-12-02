@@ -9,6 +9,10 @@
     · {% if row.topic %}<a href="{{ url_for('library',topic=row.topic) }}">{{ row.topic }}</a>{% else %}미분류{% endif %}</p>
   {% for tag in row.tags or [] %}<a href="{{ url_for('library',tag=tag) }}">#{{ tag }}</a> {% endfor %}
   {% if row.body %}<p class="reading">{{ row.body }}</p>{% endif %}
+  {% if row.desktop %}<p class="meta">Telegram Desktop에서 가져온 원문</p>{% endif %}
+  {% set data=row.metadata or {} %}
+  {% if row.kind=='location' and data.location %}<p>위도 {{ data.location.latitude }} · 경도 {{ data.location.longitude }}</p>{% endif %}
+  {% if row.kind=='contact' and data.contact %}<p>{{ data.contact.first_name }} {{ data.contact.last_name }} · {{ data.contact.phone_number }}</p>{% endif %}
   {% if files or row.file_status == 'unavailable' %}
     <h2>첨부 파일</h2>
     {% if row.file_status == 'unavailable' %}<p class="warning">첨부 원본을 받지 못했습니다.</p>{% endif %}
