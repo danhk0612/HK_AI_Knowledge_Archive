@@ -1,16 +1,47 @@
 import unittest
+from unittest.mock import Mock, patch
 from io import BytesIO
 
 import test_archive
 
 from archive.consent import group_text, receive_event, remove_group_message
 from archive.consent_files import queue_file, finish_file
-from archive.lifecycle import withdraw
+from archive.lifecycle import apply, withdraw
 from archive.ingest import expire, receive
 from archive.lifecycle import reconcile
 
 
 class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_retry_group_protection_check(self):
+        self.db.execute("INSERT INTO attachment_consent(chat,author,command_id) VALUES(-7,7,1)")
+        apply(self.db, -7, 2, 1, author=7, kind="document", body="이전 캡션",
+              files=[("old.txt", BytesIO(b"old"))], root=self.root)
+        msg = {"@type":"message", "@extra":"getMessage", "chat_id":-7, "id":2, "date":1700000000,
+               "sender_id":{"user_id":7}, "content":{"@type":"messageDocument",
+               "document":{"file_name":"test.txt","document":{"id":9}}, "caption":{"text":"현재 캡션"}}}
+        send = Mock()
+        with patch.dict("os.environ", TELEGRAM_BOT_TOKEN="fixture"), patch("archive.consent_files.requests.post") as check:
+            check.return_value.status_code = 503
+            receive_event(self.db, msg, -7, send)
+            self.assertEqual(self.db.execute("SELECT body,deleted,file_status FROM message WHERE id=2").fetchone(),
+                             {"body":"", "deleted":False, "file_status":"unavailable"})
+            self.assertEqual(send.call_args.args, ("setAlarm",))
+            self.assertIsNone(self.db.execute("SELECT 1 FROM attachment WHERE id=2").fetchone())
+            alarm = {"@type":"ok", "@extra":send.call_args.kwargs["@extra"]}
+            receive_event(self.db, alarm, -7, send)
+            send.assert_called_with("getMessage", chat_id=-7, message_id=2)
+            check.return_value.status_code = 200
+            check.return_value.json.return_value = {"result":{"id":-7}}
+            receive_event(self.db, msg, -7, send)
+            self.assertEqual(send.call_args.args, ("downloadFile",))
+            self.assertEqual(self.db.execute("SELECT body FROM message WHERE id=2").fetchone()["body"], "현재 캡션")
+            send.reset_mock()
+            receive_event(self.db, alarm, -7, send)
+            send.assert_not_called()
+            check.return_value.json.return_value["result"]["has_protected_content"] = True
+            receive_event(self.db, msg, -7, send)
+            self.assertTrue(self.db.execute("SELECT deleted FROM message WHERE id=2").fetchone()["deleted"])
+
     def test_delete_before_source_replay(self):
         self.db.execute("INSERT INTO collection_consent(chat,author,command_id) VALUES(-7,7,1)")
         deletion = {"@type": "updateDeleteMessages", "chat_id": -7, "message_ids": [12],

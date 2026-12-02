@@ -105,7 +105,8 @@ def listen(chat, token, api_id, api_hash):
             pending.clear()
             ready = True
             print("Telegram receiver ready", flush=True)
-        elif kind in ("updateNewMessage", "updateMessageContent", "message", "updateDeleteMessages", "file"):
+        elif (kind in ("updateNewMessage", "updateMessageContent", "message", "updateDeleteMessages", "file")
+              or (kind == "ok" and isinstance(extra, dict) and extra.get("retry_file_chat") == chat)):
             if ready:
                 with connect() as db:
                     receive_event(db, event, chat, send)

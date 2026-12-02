@@ -33,10 +33,12 @@ def group_allows_files(chat):
     try:
         response = requests.post(f"https://api.telegram.org/bot{token}/getChat",
                                  json={"chat_id": chat}, timeout=(3, 5), allow_redirects=False)
-        info = response.json().get("result", {}) if response.status_code == 200 else {}
+        info = response.json().get("result") if response.status_code == 200 else None
     except (requests.RequestException, ValueError):
-        return False
-    return info.get("id") == chat and not info.get("has_protected_content")
+        return None
+    if not isinstance(info, dict) or info.get("id") != chat:
+        return None
+    return not info.get("has_protected_content")
 
 
 def media_file(content):
@@ -71,7 +73,10 @@ def queue_file(db, msg, send, *, new, check_group=group_allows_files):
     if not db.execute(
         "SELECT 1 FROM attachment_consent WHERE chat=%s AND author=%s AND command_id<%s",
         (chat, author, mid),
-    ).fetchone() or not check_group(chat):
+    ).fetchone():
+        return False
+    allowed = check_group(chat)
+    if allowed is False:
         return False
     db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
     row = db.execute("SELECT version,deleted FROM message WHERE chat=%s AND id=%s",
@@ -82,9 +87,13 @@ def queue_file(db, msg, send, *, new, check_group=group_allows_files):
     version = max(msg["date"], msg.get("edit_date", 0), row["version"] + 1 if row else 0)
     if not apply(db, chat, mid, version, author=author,
                  sent_at=datetime.fromtimestamp(msg["date"], UTC), kind=kind,
-                 body=msg["content"].get("caption", {}).get("text", ""), metadata=source_metadata(msg)):
+                 body=msg["content"].get("caption", {}).get("text", "") if allowed else "",
+                 metadata=source_metadata(msg) if allowed else None):
         return False
     db.execute("UPDATE message SET file_status='unavailable' WHERE chat=%s AND id=%s", (chat, mid))
+    if allowed is None:
+        send("setAlarm", seconds=60, **{"@extra": {"retry_file_chat": chat, "mid": mid, "version": version}})
+        return True
     send("downloadFile", file_id=file["id"], priority=1, offset=0, limit=0, synchronous=True,
          **{"@extra": {"archive_chat":chat, "mid":mid, "version":version, "filename":filename}})
     return True

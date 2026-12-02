@@ -77,7 +77,13 @@ def remove_group_message(db, chat, mid):
 def receive_event(db, event, chat, send):
     """Consume events for the selected group from the authenticated TDLib client."""
     kind = event["@type"]
-    if kind == "file" and isinstance(event.get("@extra"), dict) and event["@extra"].get("archive_chat") == chat:
+    extra = event.get("@extra")
+    if kind == "ok" and isinstance(extra, dict) and extra.get("retry_file_chat") == chat:
+        if db.execute("""SELECT 1 FROM message WHERE chat=%s AND id=%s AND version=%s
+                         AND NOT deleted AND file_status='unavailable'""",
+                      (chat, extra["mid"], extra["version"])).fetchone():
+            send("getMessage", chat_id=chat, message_id=extra["mid"])
+    elif kind == "file" and isinstance(extra, dict) and extra.get("archive_chat") == chat:
         finish_file(db, event, send)
     elif kind == "updateNewMessage":
         msg = event["message"]
