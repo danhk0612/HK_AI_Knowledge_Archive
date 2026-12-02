@@ -12,10 +12,10 @@ from archive.lifecycle import reconcile
 
 class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
     def test_personal_consent_boundary(self):
-        def deliver(mid, body, author=7, new=True):
+        def deliver(mid, body, author=7, new=True, **fields):
             msg = {"chat_id": -7, "id": mid, "date": 1700000000,
                    "sender_id": {"user_id": author},
-                   "content": {"@type": "messageText", "text": {"text": body}}}
+                   "content": {"@type": "messageText", "text": {"text": body}}, **fields}
             return group_text(self.db, msg, new=new, human_member=lambda chat, uid: uid == 7)
 
         self.assertFalse(deliver(1, "동의 전"))
@@ -25,6 +25,10 @@ class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
         self.assertFalse(deliver(1, "동의 전 글의 수정", new=False))
         self.assertFalse(deliver(5, "다른 작성자", author=8))
         self.assertTrue(deliver(6, "동의 후"))
+        reply = {"@type": "messageReplyToMessage", "message_id": 2, "chat_id": -7, "quote": "인용"}
+        self.assertTrue(deliver(6, "동의 후", new=False, edit_date=1700000001, reply_to=reply))
+        self.assertEqual(self.db.execute("SELECT metadata FROM message").fetchone()["metadata"],
+                         {"edit_date": 1700000001, "reply_id": 2})
         self.assertEqual(self.db.execute("SELECT count(*) n FROM message").fetchone()["n"], 1)
         withdraw(self.db, 7)
         deliver(4, "/consent")
@@ -41,7 +45,9 @@ class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
                 requests.append(params["@extra"])
         doc = {"@type":"messageDocument", "document":{"file_name":"sample.txt","document":{"id":9}}}
         def queue(mid):
-            return queue_file(self.db, dict(msg,id=mid,content=doc), send, new=True, check_group=lambda _: True)
+            return queue_file(self.db, dict(msg,id=mid,content=doc,media_album_id="123",
+                reply_to={"@type":"messageReplyToMessage","chat_id":-8,"message_id":99}),
+                send, new=True, check_group=lambda _: True)
         path = self.root / "tdlib-sample"
         path.write_bytes(b"example")
         def finish(extra):
@@ -54,6 +60,8 @@ class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
         self.assertFalse(queue(2))
         self.assertTrue(queue(4))
         self.assertTrue(finish(requests[-1]))
+        self.assertEqual(self.db.execute("SELECT metadata FROM message WHERE id=4").fetchone()["metadata"],
+                         {"media_group_id":"123"})
         self.assertEqual(next(self.root.glob("*.blob")).read_bytes(), b"example")
         self.assertTrue(queue(5))
         remove_group_message(self.db, -7, 5)

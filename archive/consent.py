@@ -5,7 +5,7 @@ import os
 import requests
 
 from archive.lifecycle import LOCK, apply
-from archive.consent_files import queue_file, finish_file, eligible_source
+from archive.consent_files import queue_file, finish_file, eligible_source, source_metadata
 
 
 def telegram_human_member(chat, author):
@@ -55,14 +55,15 @@ def group_text(db, msg, *, new, human_member=telegram_human_member):
     ).fetchone():
         return False
     version = max(msg["date"], msg.get("edit_date", 0))
+    metadata = source_metadata(msg)
     if not new:
-        row = db.execute("SELECT version,body FROM message WHERE chat=%s AND id=%s AND NOT deleted",
+        row = db.execute("SELECT version,body,metadata FROM message WHERE chat=%s AND id=%s AND NOT deleted",
                          (chat, mid)).fetchone()
-        if not row or row["body"] == body:
+        if not row or (row["body"] == body and row["metadata"] == metadata):
             return False
         version = max(version, row["version"] + 1)
     return apply(db, chat, mid, version,
-                 author=author, sent_at=datetime.fromtimestamp(msg["date"], UTC), body=body)
+                 author=author, sent_at=datetime.fromtimestamp(msg["date"], UTC), body=body, metadata=metadata)
 
 
 def remove_group_message(db, chat, mid):

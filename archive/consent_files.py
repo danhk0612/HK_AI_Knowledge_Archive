@@ -15,6 +15,19 @@ def eligible_source(msg):
             and not msg.get("auto_delete_in", 0))
 
 
+def source_metadata(msg):
+    metadata = {}
+    if msg.get("edit_date"):
+        metadata["edit_date"] = msg["edit_date"]
+    if msg.get("media_album_id") not in (None, 0, "0"):
+        metadata["media_group_id"] = str(msg["media_album_id"])
+    reply = msg.get("reply_to") or {}
+    if (reply.get("@type") == "messageReplyToMessage" and reply.get("chat_id") == msg["chat_id"]
+            and reply.get("message_id")):
+        metadata["reply_id"] = reply["message_id"]
+    return metadata or None
+
+
 def group_allows_files(chat):
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     try:
@@ -69,7 +82,7 @@ def queue_file(db, msg, send, *, new, check_group=group_allows_files):
     version = max(msg["date"], msg.get("edit_date", 0), row["version"] + 1 if row else 0)
     if not apply(db, chat, mid, version, author=author,
                  sent_at=datetime.fromtimestamp(msg["date"], UTC), kind=kind,
-                 body=msg["content"].get("caption", {}).get("text", "")):
+                 body=msg["content"].get("caption", {}).get("text", ""), metadata=source_metadata(msg)):
         return False
     db.execute("UPDATE message SET file_status='unavailable' WHERE chat=%s AND id=%s", (chat, mid))
     send("downloadFile", file_id=file["id"], priority=1, offset=0, limit=0, synchronous=True,
@@ -96,7 +109,7 @@ def finish_file(db, event, send, *, root=FILES):
         with open(local["path"], "rb") as stream:
             if not apply(db, chat, mid, row["version"] + 1, author=row["author"],
                          kind=row["kind"], sent_at=row["sent_at"], body=row["body"],
-                         files=[(extra["filename"], stream)], root=root):
+                         files=[(extra["filename"], stream)], metadata=row["metadata"], root=root):
                 return False
         db.execute("UPDATE message SET file_status='ready' WHERE chat=%s AND id=%s", (chat, mid))
         return True

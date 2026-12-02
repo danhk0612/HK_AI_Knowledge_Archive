@@ -2,6 +2,7 @@ import os
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
+from psycopg.types.json import Jsonb
 
 LOCK = 897663
 FILES = Path("/files")
@@ -43,6 +44,7 @@ def apply(
     sent_at=None,
     kind="text",
     body="",
+    metadata=None,
     deleted=False,
     files=(),
     root=FILES,
@@ -88,10 +90,10 @@ def apply(
             key,
         )
     db.execute(
-        """INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(chat,id) DO UPDATE SET
+        """INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted,metadata)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(chat,id) DO UPDATE SET
         version=excluded.version,author=excluded.author,sent_at=excluded.sent_at,
-        kind=excluded.kind,body=excluded.body,deleted=excluded.deleted,metadata=NULL,file_status=NULL""",
+        kind=excluded.kind,body=excluded.body,deleted=excluded.deleted,metadata=excluded.metadata,file_status=NULL""",
         (
             *key,
             version,
@@ -100,6 +102,7 @@ def apply(
             None if deleted else kind,
             None if deleted else body,
             deleted,
+            Jsonb(metadata) if metadata is not None and not deleted else None,
         ),
     )
     if not deleted:
