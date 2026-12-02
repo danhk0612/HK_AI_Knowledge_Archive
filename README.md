@@ -60,3 +60,7 @@ docker compose exec -T web python -m unittest discover -s tests -v
 브리지의 외부 DNS 조회가 제한된 설치에서는 `.env`에 `COMPOSE_FILE=compose.yaml:compose.host.yaml`을 추가한 뒤 기존 Compose 프로젝트명으로 웹을 재생성한다. 예를 들어 `docker compose up -d --no-deps --wait web`을 실행한다. 웹 서버는 호스트의 `127.0.0.1:${WEB_PORT:-18473}`에서 수신한다. 선택형 analysis 워커에도 같은 네트워크를 적용한다. PostgreSQL은 전용 소켓으로 연결한다.
 
 DSM 역방향 프록시의 원본은 HTTPS 도메인과 443번 포트, 대상은 HTTP와 127.0.0.1 및 웹 포트로 설정한다. 해당 도메인의 DNS 레코드와 인증서가 필요하다. 기본 브리지로 되돌리려면 COMPOSE_FILE 설정을 제거하고 웹 및 가동 중인 analysis 워커를 재생성한다.
+
+## 전용 그룹 수집 동의
+
+운영자는 목적과 보존 기간, 열람 범위를 참여자에게 안내한다. 연결된 전용 그룹에서 본인이 새 텍스트 메시지로 `/consent`를 보내면, 수신기는 해당 회원의 이후 일반 텍스트를 NAS에 저장한다. 동의 명령은 자료 검색에서 제외한다. 과거 글과 다른 사람의 글은 이 동의에 포함되지 않는다. 수집 동의는 외부 AI 전송 동의를 포함하지 않는다. 웹의 **수집 동의 철회**에서 기존 자료를 삭제하고 이후 수집을 차단할 수 있다. 이전 동의 명령의 재전송으로 철회가 해제되지 않는다.

@@ -3,11 +3,32 @@ from io import BytesIO
 
 import test_archive
 
+from archive.consent import group_text
+from archive.lifecycle import withdraw
 from archive.ingest import expire, receive
 from archive.lifecycle import reconcile
 
 
 class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_personal_consent_boundary(self):
+        def deliver(mid, body, author=7, new=True):
+            msg = {"chat_id": -7, "id": mid, "date": 1700000000,
+                   "sender_id": {"user_id": author},
+                   "content": {"@type": "messageText", "text": {"text": body}}}
+            return group_text(self.db, msg, new=new, human_member=lambda chat, uid: uid == 7)
+
+        self.assertFalse(deliver(1, "동의 전"))
+        self.assertFalse(deliver(2, "/consent", new=False))
+        self.assertFalse(deliver(3, "아직 동의 전"))
+        deliver(4, "/consent")
+        self.assertFalse(deliver(1, "동의 전 글의 수정", new=False))
+        self.assertFalse(deliver(5, "다른 작성자", author=8))
+        self.assertTrue(deliver(6, "동의 후"))
+        self.assertEqual(self.db.execute("SELECT count(*) n FROM message").fetchone()["n"], 1)
+        withdraw(self.db, 7)
+        deliver(4, "/consent")
+        self.assertFalse(deliver(7, "철회 후"))
+
     def test_large_file_and_expiry(self):
         msg = {
             "chat": {"id": -7},

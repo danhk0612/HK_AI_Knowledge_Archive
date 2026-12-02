@@ -1,0 +1,103 @@
+"""Process TDLib group text after the sender's explicit collection consent."""
+from datetime import UTC, datetime
+import os
+
+import requests
+
+from archive.lifecycle import LOCK, apply
+
+
+def telegram_human_member(chat, author):
+    token = os.environ["TELEGRAM_BOT_TOKEN"]
+    try:
+        response = requests.post(
+            f"https://api.telegram.org/bot{token}/getChatMember",
+            json={"chat_id": chat, "user_id": author}, timeout=(3, 5),
+            allow_redirects=False,
+        )
+        if response.status_code != 200:
+            return False
+        member = response.json().get("result", {})
+    except (requests.RequestException, ValueError):
+        return False
+    user = member.get("user", {})
+    return (user.get("id") == author and user.get("is_bot") is False
+            and (member.get("status") in ("creator", "administrator", "member")
+                 or (member.get("status") == "restricted" and member.get("is_member") is True)))
+
+
+def group_text(db, msg, *, new, human_member=telegram_human_member):
+    chat, mid = msg["chat_id"], msg["id"]
+    author = msg["sender_id"].get("user_id")
+    content = msg["content"]
+    if (not author or msg.get("is_outgoing") or msg.get("forward_info")
+            or msg.get("via_bot_user_id") or msg.get("has_protected_content")
+            or msg.get("self_destruct_type") or msg.get("auto_delete_in", 0) > 0
+            or content["@type"] != "messageText"):
+        return False
+    if not db.execute("SELECT 1 FROM connection WHERE chat=%s", (chat,)).fetchone():
+        return False
+    body = content["text"]["text"]
+    if body == "/consent":
+        if not new or msg.get("edit_date") or not human_member(chat, author):
+            return False
+        db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+        db.execute(
+            """INSERT INTO collection_consent(chat,author,command_id)
+               SELECT %s,%s,%s WHERE NOT EXISTS (
+                   SELECT 1 FROM withdrawn_author WHERE chat=%s AND author=%s)
+               ON CONFLICT DO NOTHING""", (chat, author, mid, chat, author)
+        )
+        return False
+    db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+    if not db.execute(
+        "SELECT 1 FROM collection_consent WHERE chat=%s AND author=%s AND command_id<%s",
+        (chat, author, mid),
+    ).fetchone():
+        return False
+    version = max(msg["date"], msg.get("edit_date", 0))
+    if not new:
+        row = db.execute("SELECT version,body FROM message WHERE chat=%s AND id=%s AND NOT deleted",
+                         (chat, mid)).fetchone()
+        if not row or row["body"] == body:
+            return False
+        version = max(version, row["version"] + 1)
+    return apply(db, chat, mid, version,
+                 author=author, sent_at=datetime.fromtimestamp(msg["date"], UTC), body=body)
+
+
+def remove_group_message(db, chat, mid):
+    db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+    row = db.execute("SELECT version FROM message WHERE chat=%s AND id=%s AND NOT deleted",
+                     (chat, mid)).fetchone()
+    if row:
+        apply(db, chat, mid, row["version"], deleted=True)
+
+
+def receive_event(db, event, chat, send):
+    """Consume events for the selected group from the authenticated TDLib client."""
+    kind = event["@type"]
+    if kind == "updateNewMessage":
+        msg = event["message"]
+        if msg["chat_id"] == chat:
+            group_text(db, msg, new=True)
+    elif kind == "updateMessageContent" and event["chat_id"] == chat:
+        mid = event["message_id"]
+        if db.execute("SELECT 1 FROM message WHERE chat=%s AND id=%s AND NOT deleted",
+                      (chat, mid)).fetchone():
+            send("getMessage", chat_id=chat, message_id=mid)
+    elif kind == "message" and event.get("@extra") == "getMessage" and event["chat_id"] == chat:
+        if event["content"]["@type"] != "messageText" or event["content"]["text"]["text"] == "/consent":
+            remove_group_message(db, chat, event["id"])
+        elif db.execute(
+            "SELECT 1 FROM collection_consent WHERE chat=%s AND author=%s AND command_id<%s",
+            (chat, event["sender_id"].get("user_id"), event["id"]),
+        ).fetchone():
+            group_text(db, event, new=False)
+        else:
+            # A previously authorized one-off source has no consent for edited content.
+            remove_group_message(db, chat, event["id"])
+    elif (kind == "updateDeleteMessages" and event["chat_id"] == chat
+          and event["is_permanent"] and not event["from_cache"]):
+        for mid in event["message_ids"]:
+            remove_group_message(db, chat, mid)
