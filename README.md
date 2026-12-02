@@ -45,7 +45,7 @@ curl -f http://127.0.0.1:18473/health
 
 ### Telegram 공개 질문
 
-Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegram-questions` 프로필에서 처리한다. 시험 운영자는 질문을 외부 AI로 보내는 데 동의한 작성자 ID를 `TELEGRAM_ASK_AUTHORS`에 쉼표로, 외부 전송을 승인한 원문을 `TELEGRAM_ASK_SOURCES`에 공백으로 구분한 `메시지ID/버전`으로 설정한다. 두 값과 embedding·telegram_chat 역할의 모델 및 예산이 필요하다. 수집 동의 뒤 새로 작성한 질문만 처리하며, 수정된 근거는 새 버전을 승인해야 다시 사용된다. 처리기 중단 중의 질문은 재생하지 않는다. 설정 후 `docker compose --profile telegram-questions up -d --build telegram-questions`로 시작한다.
+Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegram-questions` 프로필에서 처리한다. 시험 운영자는 질문을 외부 AI로 보내는 데 동의한 작성자 ID를 `TELEGRAM_ASK_AUTHORS`에 쉼표로, 외부 전송을 승인한 원문을 `TELEGRAM_ASK_SOURCES`에 공백으로 구분한 `메시지ID/버전`으로 설정한다. 질문 처리기는 마법사에 등록한 봇과 대화 연결을 사용하며 기존 설치의 환경 설정도 지원한다. 승인 목록에 포함된 명시적 질문에만 응답한다. AI가 꺼져 있으면 같은 대화에 연결 상태를 안내한다. 정상 답변에는 두 승인 목록과 embedding·telegram_chat 역할의 모델 및 예산이 필요하다. 수집 동의 뒤 새로 작성한 질문만 처리하며, 수정된 근거는 새 버전을 승인해야 다시 사용된다. 처리기 중단 중의 질문은 재생하지 않는다. 설정 후 `docker compose --profile telegram-questions up -d --build telegram-questions`로 시작한다.
 ### OpenAI 공식 API 직접 연결
 
 역할마다 ‘OpenAI 공식 API’와 해당 역할을 지원하는 OpenAI 모델 ID를 선택한다. 직접 연결의 채팅 요청은 store=false로 보낸다. 데이터 보관 조건은 사용하는 OpenAI 프로젝트 설정과 약관을 확인한다.

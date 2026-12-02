@@ -4,6 +4,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 import secrets
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache, wraps
 from itertools import groupby
 
@@ -339,22 +340,31 @@ def register(app):
             provider = (
                 "OpenAI" if gateway == "openai" else form.get("provider", "").strip()
             )
-            if gateway not in ("openai", "openrouter") or not provider:
-                abort(400)
+            model = form.get("model","").strip()
+            if gateway not in GATEWAYS or not provider or not model:
+                abort(400,"AI 연결과 모델 정보를 확인하세요.")
+            try:
+                total, monthly, bound = (Decimal(form[k]) for k in ("total","monthly","bound"))
+            except InvalidOperation:
+                abort(400,"예산은 USD 금액으로 입력하세요.")
+            limits = (total,monthly,bound)
+            if (any(not n.is_finite() or n.adjusted() >= 131072 or n.as_tuple().exponent < -16383 for n in limits)
+                    or min(total,monthly)<0 or bound<=0):
+                abort(400,"월 한도는 0 이상, 호출 예약액은 0보다 큰 유한한 금액이어야 합니다.")
             g.db.execute("SELECT pg_advisory_xact_lock(897665)")
             g.db.execute(
                 "INSERT INTO ai_limit VALUES(true,%s) ON CONFLICT(singleton) DO UPDATE SET monthly_usd=excluded.monthly_usd",
-                (form["total"],),
+                (total,),
             )
             g.db.execute(
                 """INSERT INTO ai_policy(role,model,provider,monthly_usd,request_usd,gateway) VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(role) DO UPDATE SET
                 gateway=excluded.gateway,model=excluded.model,provider=excluded.provider,monthly_usd=excluded.monthly_usd,request_usd=excluded.request_usd""",
                 (
                     form["role"],
-                    form["model"],
+                    model,
                     provider,
-                    form["monthly"],
-                    form["bound"],
+                    monthly,
+                    bound,
                     gateway,
                 ),
             )

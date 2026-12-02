@@ -102,6 +102,22 @@ class Gateways(ArchiveFixture, unittest.TestCase):
         self.assertEqual(db.execute("SELECT version FROM daily_result WHERE id=1").fetchone()["version"],2)
         self.assertEqual(queues(),{})
 
+    def test_nonfinite_budget_is_rejected(self):
+        self.db.execute("INSERT INTO member VALUES(71,true)")
+        with (app.test_client() as client, patch("archive.views.connect",lambda: nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            with client.session_transaction() as session:
+                session.update(uid=71,csrf="fixture")
+            form = {"role":"summary","csrf":"fixture","gateway":"openai","model":"fixture",
+                    "total":"2","monthly":"2","bound":"1"}
+            for field,value in (("total","Infinity"),("monthly","NaN"),("bound","-1")):
+                self.assertEqual(client.post("/admin",data=dict(form,**{field:value})).status_code,400)
+            self.db.execute("UPDATE ai_limit SET monthly_usd='Infinity'")
+            with self.assertRaises(Unavailable):
+                call("summary",{})
+            self.post.assert_not_called()
+            self.assertIsNone(self.db.execute("SELECT 1 FROM ai_usage").fetchone())
+
     def test_direct_chat_and_embedding(self):
         self.post.return_value.json.return_value = {
             "choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens":19}

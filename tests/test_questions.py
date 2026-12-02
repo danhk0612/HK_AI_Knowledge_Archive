@@ -7,7 +7,9 @@ from psycopg import sql
 
 from archive.consent import receive_event
 from archive.db import connect
-from archive.telegram import group_question, dispatch
+from archive.telegram import group_question, dispatch, publication_allowed, question_destination
+from archive.ai import Unavailable
+from archive.credentials import seal
 
 
 class Questions(test_archive.ArchiveFixture, unittest.TestCase):
@@ -55,6 +57,27 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
             for payload in ("-8/4/1", "-7/4/2", notices[0].payload):
                 dispatch(worker, payload, -7, "bot", {2}, ["2/1","3/1"], replies.append, invoke)
         self.assertEqual(replies, [{"chat_id":-7,"text":"합성 응답\n출처 #2"}])
+
+    def test_personal_offline_notice(self):
+        db = self.db
+        db.execute("UPDATE connection SET chat=77")
+        with patch.dict("os.environ", ARCHIVE_SETTINGS_KEY="11"*32):
+            db.execute("""UPDATE installation SET complete=true,chat_mode='personal',installer_id=77,
+                          selected_chat=77,telegram_credentials=%s""",(seal({"token":"fixture"}),))
+            self.assertEqual(question_destination(db),(77,"fixture",77))
+        db.execute("INSERT INTO service_consent VALUES(77,77,1,to_timestamp(0))")
+        db.execute("INSERT INTO collection_consent VALUES(77,77,1)")
+        db.execute("""INSERT INTO message(chat,id,version,author,sent_at,body,deleted)
+                      VALUES(77,2,1,77,to_timestamp(1),'/ask 시험',false)""")
+        replies=[]
+        def offline(role,payload):
+            raise Unavailable("AI 연결이 꺼져 있습니다.")
+        dispatch(db,"77/2/1",77,"bot",{77},["2/1"],replies.append,offline)
+        self.assertEqual(replies,[{"chat_id":77,"text":"AI 연결이 꺼져 있습니다."}])
+        self.assertTrue(publication_allowed({"id":77,"type":"private"},77,77))
+        self.assertFalse(publication_allowed({"id":77,"type":"private"},77,78))
+        self.assertFalse(publication_allowed({"id":77,"type":"private"},77,None))
+        self.assertFalse(publication_allowed({"id":-7,"type":"supergroup","username":"public"},-7,None))
 
     def test_explicit_only(self):
         msg = {"chat": {"id": -7}, "from": {"id": 2, "is_bot": False}, "text": "안녕"}

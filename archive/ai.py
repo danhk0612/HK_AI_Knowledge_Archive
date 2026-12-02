@@ -68,6 +68,8 @@ def reserve(db, role):
     limit = db.execute("SELECT monthly_usd FROM ai_limit WHERE singleton").fetchone()
     if not policy or not limit:
         raise Unavailable("역할별 모델과 예산을 설정해야 합니다.")
+    if not all(value.is_finite() for value in (limit["monthly_usd"],policy["monthly_usd"],policy["request_usd"])):
+        raise Unavailable("예산 설정을 확인하세요.")
     period = db.execute(
         "SELECT date_trunc('month', now() AT TIME ZONE 'UTC')::date AS month"
     ).fetchone()["month"]

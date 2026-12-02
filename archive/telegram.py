@@ -7,6 +7,7 @@ import requests
 from archive.ai import Unavailable, answer, call
 from archive.consent_files import eligible_source
 from archive.consent import telegram_human_member
+from archive.credentials import unseal
 from archive.db import connect
 
 
@@ -37,7 +38,10 @@ def group_question(db, message, bot_username, approved_authors, invoke=call, *, 
         or not db.execute("SELECT 1 FROM connection WHERE chat=%s", (chat,)).fetchone()
     ):
         return None
-    body, ids = answer(db, parts[1][:4000], invoke, role="telegram_chat", source_versions=source_versions)
+    try:
+        body, ids = answer(db, parts[1][:4000], invoke, role="telegram_chat", source_versions=source_versions)
+    except Unavailable as error:
+        return {"chat_id":chat,"text":str(error)}
     if ids:
         body += "\n출처 " + ", ".join(f"#{mid}" for mid in ids)
     return {"chat_id": chat, "text": body}
@@ -60,13 +64,32 @@ def dispatch(db, payload, chat, username, authors, sources, post, invoke=call):
         post(reply)
 
 
+def question_destination(db):
+    state = db.execute("""SELECT chat_mode,selected_chat,installer_id,telegram_credentials
+                          FROM installation WHERE complete""").fetchone()
+    if state and state["telegram_credentials"]:
+        return state["selected_chat"], unseal(state["telegram_credentials"])["token"], state["installer_id"] if state["chat_mode"] == "personal" else None
+    return int(os.environ["TELEGRAM_CHAT_ID"]), os.environ["TELEGRAM_BOT_TOKEN"], None
+
+
+def publication_allowed(info, chat, owner):
+    if info.get("id") != chat:
+        return False
+    if owner is not None:
+        return info.get("type") == "private" and chat == owner
+    return (info.get("type") in ("group", "supergroup") and not info.get("username")
+            and not info.get("active_usernames"))
+
+
 def run():
-    chat = int(os.environ["TELEGRAM_CHAT_ID"])
     authors = {int(value) for value in os.environ["TELEGRAM_ASK_AUTHORS"].split(",") if value.strip()}
     sources = os.environ["TELEGRAM_ASK_SOURCES"].split()
     if not authors or not sources:
         raise SystemExit("질문 작성자와 외부 전송을 승인한 원문 버전을 설정하세요.")
-    api = "https://api.telegram.org/bot" + os.environ["TELEGRAM_BOT_TOKEN"]
+    with connect() as db:
+        chat, token, owner = question_destination(db)
+    os.environ["TELEGRAM_BOT_TOKEN"] = token
+    api = "https://api.telegram.org/bot" + token
     def request(method, data):
         response = requests.post(f"{api}/{method}", json=data, timeout=(3, 8), allow_redirects=False)
         if response.status_code != 200 or not response.json().get("ok"):
@@ -74,8 +97,7 @@ def run():
         return response.json()["result"]
     def publish(reply):
         info = request("getChat", {"chat_id":chat})
-        if (info.get("id") == chat and info.get("type") in ("group", "supergroup")
-                and not info.get("username") and not info.get("active_usernames")):
+        if publication_allowed(info,chat,owner):
             request("sendMessage", reply)
 
     with connect() as listener:
