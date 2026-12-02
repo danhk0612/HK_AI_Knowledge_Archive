@@ -78,4 +78,4 @@ docker compose logs --tail 20 telegram
 
 로그에 `Telegram receiver ready`가 나오면 해당 그룹에서 동의 명령을 사용할 수 있다. Synology 호스트 네트워크 설치에서는 위 명령에 `-f compose.yaml -f compose.host.yaml`을 동일하게 적용한다. 수신기는 그룹 하나만 사용하며 기존 DB에 등록된 그룹과 설정이 다르면 시작을 중단한다.
 
-재설치나 이전 시 수신 상태 볼륨과 별도 키 볼륨을 한 쌍으로 보존한다. 기존 세션을 넘길 때는 이전 수신기를 정지한 뒤 `TELEGRAM_STATE_VOLUME`, `TELEGRAM_KEY_VOLUME`에 기존 Docker 볼륨명을 지정한다. 컨테이너의 UID 10001이 읽고 쓸 수 있어야 한다. 기본 백업은 아카이브 DB와 첨부를 포함하며 수신 세션과 키는 별도 보관 대상이다.
+재설치나 이전 시 수신 상태 볼륨과 별도 키 볼륨을 한 쌍으로 보존한다. 기존 세션을 넘길 때는 이전 수신기를 정지한 뒤 `TELEGRAM_STATE_VOLUME`, `TELEGRAM_KEY_VOLUME`에 기존 Docker 볼륨명을 지정하고 `TELEGRAM_VOLUMES_EXTERNAL=true`를 설정한다. 컨테이너의 UID 10001이 읽고 쓸 수 있어야 한다. 기본 백업은 아카이브 DB와 첨부를 포함하며 수신 세션과 키는 별도 보관 대상이다.

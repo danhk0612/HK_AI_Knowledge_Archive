@@ -132,8 +132,10 @@ services:
     restart: unless-stopped
 volumes:
   telegram_state:
+    external: ${TELEGRAM_VOLUMES_EXTERNAL:-false}
     name: ${TELEGRAM_STATE_VOLUME:-${COMPOSE_PROJECT_NAME}_telegram_state}
   telegram_key:
+    external: ${TELEGRAM_VOLUMES_EXTERNAL:-false}
     name: ${TELEGRAM_KEY_VOLUME:-${COMPOSE_PROJECT_NAME}_telegram_key}
   backups:
   socket:
