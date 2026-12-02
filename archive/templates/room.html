@@ -17,7 +17,13 @@
 {% if item.owner == session.uid %}<h2>대화방 설정</h2>
 <form method="post" class="room-create"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">방 이름<input required name="name" value="{{ item.name }}"></label><button name="action" value="rename">방 이름 변경</button></form>
-{% if item.shared %}<form method="post" class="room-create"><input type="hidden" name="csrf" value="{{ session.csrf }}">
-<label class="field">참여자 ID<input required type="number" name="member"></label><button name="action" value="invite">초대</button><button name="action" value="remove">제외</button></form>{% endif %}
-{% endif %}
+{% if item.shared and not g.personal %}
+<p>초대한 회원은 초대 전 대화도 읽을 수 있습니다.</p>
+{% set candidates = members|rejectattr('joined')|list %}
+{% if candidates %}<form method="post" class="room-create"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label>초대할 회원 <select name="member">{% for m in candidates %}<option value="{{ m.id }}">{{ m.name or '회원' }} ({{ m.id }})</option>{% endfor %}</select></label>
+<button name="action" value="invite">초대</button></form>{% endif %}
+{% for m in members if m.joined %}<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input type="hidden" name="member" value="{{ m.id }}">{{ m.name or '회원' }} ({{ m.id }}) <button name="action" value="remove">제외</button></form>{% endfor %}
+{% endif %}{% endif %}
 {% endblock %}

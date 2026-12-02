@@ -98,6 +98,30 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
                         self.assertIn('rel="prev"', html)
                         self.assertIsNone(next_link)
 
+    def test_group_service_invite(self):
+        self.db.execute("INSERT INTO member VALUES(71,true),(72,false)")
+        owner, guest = app.test_client(), app.test_client()
+        for client, uid in ((owner,71),(guest,72)):
+            with client.session_transaction() as session:
+                session.update(uid=uid,csrf="test")
+        form = {"csrf":"test","action":"service_invite","group_url":"https://t.me/+fixture"}
+        with (patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member"),
+              patch.dict("os.environ",OIDC_REDIRECT_URI="https://archive.test/callback",
+                         OIDC_CLIENT_ID="mock",OIDC_CLIENT_SECRET="mock")):
+            self.assertEqual(guest.post("/admin",data=form).status_code,403)
+            self.assertEqual(owner.post("/admin",data=form).status_code,302)
+            with owner.session_transaction() as session:
+                path = session["service_link"].removeprefix("https://archive.test")
+            visitor = app.test_client()
+            self.assertIn(form["group_url"], visitor.get(path).get_data(as_text=True))
+            self.assertEqual(visitor.get("/library").status_code,401)
+            self.assertEqual(owner.post("/admin",data=dict(form,action="revoke_invite")).status_code,302)
+            self.assertEqual(visitor.get(path).status_code,404)
+            self.db.execute("UPDATE installation SET chat_mode='personal'")
+            self.assertEqual(owner.post("/admin",data=form).status_code,403)
+            self.assertEqual(owner.post("/rooms",data={"name":"x","csrf":"test","shared":"on"}).status_code,403)
+
     def test_room_history_after_invite_and_removal(self):
         self.event(1, author=71)
         self.db.execute("INSERT INTO message(chat,id,version,author,deleted) VALUES(-7,2,1,72,false)")
@@ -115,6 +139,8 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             def post(client, action, **fields):
                 return client.post(path, data={"action": action, "csrf": "fixture", **fields})
 
+            self.db.execute("INSERT INTO member_profile VALUES(72,'테스트 회원')")
+            self.assertIn("테스트 회원", owner.get(path).get_data(as_text=True))
             self.assertEqual(post(owner, "post", body="초대 전 기록").status_code, 302)
             self.assertEqual(post(owner, "invite", member=72).status_code, 302)
             self.assertIn("초대 전 기록", guest.get(path).get_data(as_text=True))

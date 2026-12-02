@@ -1,5 +1,8 @@
 import hashlib
 import os
+import re
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 import secrets
 from functools import lru_cache, wraps
 from itertools import groupby
@@ -21,7 +24,7 @@ from archive.access import ConsentRequired, admit, eligible, require_current_mem
 from archive.ai import Unavailable, answer
 from archive.db import connect
 from archive.credentials import unseal
-from archive.setup import digest
+from archive.setup import digest, telegram
 from archive.lifecycle import FILES, LOCK, withdraw
 from archive.topics import change_topic
 from archive.transfer import export_zip, import_zip, date_range
@@ -61,6 +64,11 @@ def register(app):
             abort(503)
         return settings
 
+    def save_display_name(db, actor, name):
+        if name:
+            db.execute("""INSERT INTO member_profile VALUES (%s,%s) ON CONFLICT(id)
+                          DO UPDATE SET name=excluded.name""", (actor, name))
+
     @app.get("/login")
     def login():
         session["setup_login"] = request.args.get("purpose") == "setup"
@@ -84,6 +92,7 @@ def register(app):
         ):
             abort(403)
         withdraw_only = session.pop("withdraw_login", False)
+        name = str(claims.get("name") or claims.get("given_name") or "").strip()[:128]
         if setup:
             actor, chat, fingerprint = session["setup_identity"]
             if int(user_id) != actor:
@@ -99,6 +108,7 @@ def register(app):
                 db.execute("INSERT INTO connection VALUES(true,%s)", (chat,))
                 db.execute("INSERT INTO member VALUES(%s,true)", (actor,))
                 db.execute("INSERT INTO service_consent(chat,author,terms_version) VALUES(%s,%s,1)", (chat,actor))
+                save_display_name(db, actor, name)
                 db.execute("UPDATE installation SET complete=true,session_hash=NULL,code_hash=NULL,challenge=NULL")
         session.clear()
         session["csrf"] = secrets.token_urlsafe(32)
@@ -106,6 +116,7 @@ def register(app):
             session["withdraw_uid"] = int(user_id)
             return redirect(url_for("withdraw_consent"))
         if not setup:
+            session["join_name"] = name
             session["join_uid"] = int(user_id)
             return redirect(url_for("join"))
         session["uid"] = int(user_id)
@@ -155,6 +166,7 @@ def register(app):
                         session["join_uid"] = session.pop("uid")
                         return redirect(url_for("join"))
                 g.db = db
+                g.personal = db.execute("SELECT chat_mode FROM installation").fetchone()["chat_mode"] == "personal"
                 g.actor = actor
                 response = make_response(fn(*args, **kwargs))
                 response.cache_control.no_store = True
@@ -186,6 +198,7 @@ def register(app):
                                 (chat,actor)).fetchone()
             if agreed and eligible(db,actor):
                 admit(db,actor)
+                save_display_name(db, actor, session.pop("join_name", ""))
                 session.pop("join_uid")
                 session["uid"] = actor
                 return redirect(url_for("library"))
@@ -217,6 +230,19 @@ def register(app):
                 unavailable = str(error)
         return render_template("ask.html", answer=result, sources=sources, error=unavailable)
 
+    @app.get("/invite/<token>")
+    def service_invite(token):
+        with connect() as db:
+            invite = db.execute("""SELECT group_url FROM service_invite,installation
+                WHERE token_hash=%s AND expires_at>now() AND chat_mode IS DISTINCT FROM 'personal'""",
+                (digest(token),)).fetchone()
+        if not invite:
+            abort(404, "만료되었거나 해제된 초대입니다.")
+        response = make_response(render_template("invite.html", group_url=invite["group_url"]))
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.cache_control.no_store = True
+        return response
+
     @app.route("/admin", methods=["GET", "POST"])
     @authenticated
     def admin():
@@ -226,6 +252,33 @@ def register(app):
             abort(403)
         if request.method == "POST":
             form = request.form
+            if form.get("action") in ("service_invite", "revoke_invite"):
+                if g.personal:
+                    abort(403)
+                if form["action"] == "revoke_invite":
+                    g.db.execute("DELETE FROM service_invite")
+                    session.pop("service_link", None)
+                    return redirect(url_for("admin"))
+                expires = datetime.now(timezone.utc) + timedelta(days=1)
+                group_url = form.get("group_url", "").strip()
+                if not group_url:
+                    state = g.db.execute("SELECT telegram_credentials FROM installation").fetchone()
+                    token = (unseal(state["telegram_credentials"])["token"] if state["telegram_credentials"]
+                             else os.getenv("TELEGRAM_BOT_TOKEN"))
+                    if not token:
+                        abort(400, "Telegram 그룹의 초대 주소를 입력하세요.")
+                    chat = g.db.execute("SELECT chat FROM connection").fetchone()["chat"]
+                    group_url = telegram(token, "createChatInviteLink", chat_id=chat,
+                                         expire_date=int(expires.timestamp()))["invite_link"]
+                if not re.fullmatch(r"https://t\.me/(?:\+|joinchat/)[A-Za-z0-9_-]+",group_url):
+                    abort(400, "Telegram 그룹의 비공개 초대 주소를 입력하세요.")
+                key = secrets.token_urlsafe(32)
+                origin = urlsplit(login_settings(False)["redirect_uri"])
+                g.db.execute("""INSERT INTO service_invite VALUES(true,%s,%s,%s) ON CONFLICT(singleton)
+                    DO UPDATE SET token_hash=excluded.token_hash, group_url=excluded.group_url,
+                    expires_at=excluded.expires_at""",(digest(key),group_url,expires))
+                session["service_link"] = f"{origin.scheme}://{origin.netloc}" + url_for("service_invite", token=key)
+                return redirect(url_for("admin"))
             if form.get("action") in ("export", "import"):
                 start, end = date_range(form)
                 files = form.get("attachments") == "yes"
@@ -281,6 +334,7 @@ def register(app):
             return redirect(url_for("admin"))
         return render_template(
             "admin.html",
+            service_link=session.pop("service_link", None),
             transfer_result=session.pop("transfer_result", None),
             policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
             total=g.db.execute("SELECT monthly_usd FROM ai_limit").fetchone(),
@@ -378,6 +432,8 @@ def register(app):
     @authenticated
     def create_room():
         name = request.form["name"].strip()
+        if g.personal and request.form.get("shared") == "on":
+            abort(403)
         if not name:
             abort(400)
         rid = g.db.execute(
@@ -436,9 +492,12 @@ def register(app):
                     "UPDATE room SET name=%s WHERE id=%s", (request.form["name"], rid)
                 )
             elif item["shared"] and action in ("invite", "remove"):
+                if g.personal:
+                    abort(403)
                 target = request.form.get("member", type=int)
                 if not g.db.execute(
-                    "SELECT 1 FROM member WHERE id=%s", (target,)
+                    """SELECT 1 FROM member WHERE id=%s AND id<>%s AND
+                       NOT EXISTS (SELECT 1 FROM withdrawn_author JOIN connection USING(chat) WHERE author=member.id)""", (target,g.actor)
                 ).fetchone():
                     abort(404)
                 if action == "invite":
@@ -458,7 +517,14 @@ def register(app):
             "SELECT e.author,e.body,e.generated,ARRAY(SELECT c.id FROM citation c WHERE c.entry=e.id) sources FROM chat_entry e WHERE room=%s ORDER BY id",
             (rid,),
         ).fetchall()
-        return render_template("room.html", item=item, entries=entries)
+        members = []
+        if item["shared"] and item["owner"] == g.actor and not g.personal:
+            members = g.db.execute("""SELECT m.id,p.name, i.member IS NOT NULL AS joined
+                FROM member m LEFT JOIN member_profile p USING(id)
+                LEFT JOIN invitation i ON i.member=m.id AND i.room=%s
+                WHERE m.id<>%s AND NOT EXISTS (SELECT 1 FROM withdrawn_author JOIN connection USING(chat)
+                WHERE author=m.id) ORDER BY p.name,m.id""",(rid,g.actor)).fetchall()
+        return render_template("room.html", item=item, entries=entries, members=members)
 
     @app.route("/topics", methods=["GET", "POST"])
     @authenticated

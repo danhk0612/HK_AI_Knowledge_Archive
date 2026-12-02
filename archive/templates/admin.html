@@ -2,6 +2,12 @@
 {% block title %}시스템 관리 · 지식 아카이브{% endblock %}
 {% block content %}
 <h1>시스템 관리</h1>
+{% if not g.personal %}<h2>서비스 가입 초대</h2>
+<p>가입 안내 링크는 하루 동안 유효합니다. 새로 만들면 이전 안내 링크가 해제됩니다. Telegram 그룹 주소는 Telegram에서 별도로 관리합니다.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">기존 Telegram 그룹 초대 주소 (비우면 봇이 발급)<input type="url" name="group_url"></label>
+<button name="action" value="service_invite">가입 링크 만들기</button><button name="action" value="revoke_invite" formnovalidate>가입 링크 해제</button></form>
+{% if service_link %}<label class="field">복사해서 전달할 주소<input readonly value="{{ service_link }}"></label>{% endif %}{% endif %}
 <h2>회원 역할</h2>
 <div class="table-wrap"><table><thead><tr><th>회원 ID</th><th>역할</th></tr></thead><tbody>
 {% for u in users %}<tr><td>{{ u.id }}</td><td>{{ 'ADMIN' if u.admin else 'MEMBER' }}</td></tr>{% endfor %}

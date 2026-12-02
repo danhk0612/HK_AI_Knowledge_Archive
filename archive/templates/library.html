@@ -24,6 +24,6 @@
 {% for r in rooms %}<p><a href="/rooms/{{ r.id }}">{{ r.name }}</a></p>{% endfor %}
 <form class="room-create" method="post" action="/rooms">
   <input type="hidden" name="csrf" value="{{ session.csrf }}"><label class="field">방 이름<input required name="name"></label>
-  <label><input type="checkbox" name="shared"> 그룹방</label><button>방 만들기</button>
+  {% if not g.personal %}<label><input type="checkbox" name="shared"> 그룹방</label>{% endif %}<button>방 만들기</button>
 </form>
 {% endblock %}
