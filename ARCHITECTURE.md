@@ -4,11 +4,14 @@
 ## 원본 수명주기
 연결과 메시지 ID로 식별하고 수집 어댑터는 소스의 순서를 검증한 버전을 전달한다. 삭제 표식은 늦게 도착한 메시지의 부활을 막는다. 수정 시 의존 분석을 무효화한다. 복원 시점 이후 철회와 삭제를 재적용하기 전에는 서비스를 열 수 없다.
 
-## Telegram 연결 후보
-일반 Bot API는 수정 이벤트를 제공하지만 일반 그룹 삭제 이벤트가 없다. Business 삭제는 대상이 다르다. 미수신 업데이트는 최대 24시간, 기본 getFile은 20MB 제한이다. Local Bot API는 다운로드 제한을 해소하지만 삭제 이벤트 문제는 남는다. TDLib의 updateDeleteMessages는 후보이며 봇 계정과 API 자격으로 방 종류별 영구 삭제와 재시작 복구를 실측해야 한다. 사용자 계정 세션은 별도 승인 사항이다. [Bot API](https://core.telegram.org/bots/api#update) · [TDLib](https://core.telegram.org/tdlib/docs/classtd_1_1td__api_1_1update_delete_messages.html)
+## Telegram 연결
+설치 마법사에서 Bot API로 봇 계정과 연결 명령을 확인하고, Telegram OIDC의 서명된 ID와 메시지 작성자가 같은지 대조한다. 수집기는 봇 계정으로 TDLib에 접속하며 메시지 DB를 사용한다. 연결한 대화의 영구 삭제 이벤트에서 캐시 정리 이벤트를 제외한다. 정상 종료와 강제 종료 후 단시간 복구, 실제 1:1 수집·삭제 시험의 측정 범위와 장시간 중단 시험 상태는 CURRENT_STATE.md에 기록한다. [TDLib 삭제 이벤트](https://core.telegram.org/tdlib/docs/classtd_1_1td__api_1_1update_delete_messages.html)
 
 ## 개인정보와 인증
-대상 방·작성자·자료별 동의, 신규 참여자 안내, 보호/전달 자료 제외, 철회 처리, 암호화 볼륨과 분리된 키 및 백업 보호가 운영 선행 조건이다. AI 사용 예외 적용 여부를 운영자가 확인한다. OIDC는 등록된 HTTPS URL, state, PKCE, nonce, 서명·issuer·audience·만료 검증 후 서명된 id를 실제 작성자와 대조한다. [콘텐츠 약관](https://telegram.org/tos/content-licensing) · [봇 약관](https://telegram.org/tos/bot-developers) · [로그인](https://core.telegram.org/bots/telegram-login)
+대상 방·작성자·자료별 동의, 신규 참여자 안내, 보호/전달 자료 제외, 철회 처리, 암호화 볼륨과 분리된 키 및 백업 보호가 운영 선행 조건이다. 현 NAS의 DB·첨부 볼륨에 대해서는 운영자가 저장 시 암호화 요구를 철회했다. 웹에 등록한 자격 증명과 TDLib 세션에는 각각 DB 외부의 키를 사용한다. OIDC는 등록된 HTTPS URL, state, PKCE, nonce, 서명·issuer·audience·만료 검증 후 서명된 id를 실제 작성자와 대조한다. [콘텐츠 약관](https://telegram.org/tos/content-licensing) · [봇 약관](https://telegram.org/tos/bot-developers) · [로그인](https://core.telegram.org/bots/telegram-login)
 
 ## AI와 권한
 지식 검색과 방 기록의 권한 쿼리를 분리한다. 파생 자료는 근거 원본에 종속시키고 수동 Topic 선택을 보존한다. 외부 호출 전 역할별·전체 한도를 같은 트랜잭션에서 예약하고 응답 비용으로 정산한다. 결과가 불분명하면 중복 호출하지 않는다. 모델·차원 변경 시 벡터를 분리한다. 운영 예산·허용 Provider가 없으면 외부 전송은 닫는다.
+
+
+동의한 작성자의 원문 중 작성 시각이 동의 시각 이후인 현재 버전을 AI 입력으로 선택한다. 웹 대화 기록에는 별도의 방 권한과 작성자 동의 시각을 적용한다. DB에는 비활성 기간 보류, 처리 요청, 일일 정리 대상을 구분한다. 임베딩과 요약 연결이 준비되면 기존 보류분은 관리자 요청 또는 사전에 켠 자동 처리 옵션에 따라 처리한다. 처리 완료 버전과 삭제 표식을 대조한다. OpenAI가 응답에서 청구액을 제공하지 않는 경우 설정한 예약액을 유지한다.
