@@ -62,6 +62,22 @@ class Setup(ArchiveFixture, unittest.TestCase):
             with self.assertRaises(Forbidden):
                 require_current_member(self.db,99)
 
+    def test_installer_first_source_wait_and_entry(self):
+        self.db.execute("UPDATE installation SET complete=true,chat_mode='group',selected_chat=-7,installer_id=71")
+        self.db.execute("INSERT INTO member VALUES(71,true)")
+        self.db.execute("INSERT INTO service_consent VALUES(-7,71,1,to_timestamp(1))")
+        with (app.test_client() as browser,patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.access.verify_membership")):
+            with browser.session_transaction() as account:
+                account.update(uid=71,csrf="fixture")
+            self.assertEqual(browser.get("/timeline").location,"/setup/first-source")
+            self.assertEqual(browser.post("/setup/first-source",data={"csrf":"wrong"}).status_code,403)
+            self.assertIn("다시 확인",browser.post("/setup/first-source",data={"csrf":"fixture"}).get_data(as_text=True))
+            self.assertTrue(self.db.execute("SELECT first_sync_requested FROM installation").fetchone()["first_sync_requested"])
+            self.event(1,author=71,body="첫 원문")
+            self.assertEqual(browser.get("/setup/first-source").location,"/timeline")
+            self.assertEqual(browser.get("/timeline").status_code,200)
+
     def test_install_callback_requires_pairing_identity(self):
         self.db.execute("DELETE FROM connection")
         with (patch.dict("os.environ", ARCHIVE_SETTINGS_KEY="12"*32),

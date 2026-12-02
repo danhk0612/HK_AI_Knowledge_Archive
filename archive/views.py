@@ -166,18 +166,30 @@ def register(app):
             return redirect(url_for("first_source"))
         return redirect(url_for("library"))
 
-    @app.get("/setup/first-source")
+    @app.route("/setup/first-source",methods=["GET","POST"])
     def first_source():
         actor = session.get("uid")
         if not actor:
             abort(401)
         with connect() as db:
-            install = db.execute("SELECT bot_username FROM installation WHERE complete AND installer_id=%s", (actor,)).fetchone()
+            install = db.execute("""SELECT i.bot_username,i.chat_mode,i.selected_chat,
+                EXISTS(SELECT 1 FROM collection_consent WHERE chat=i.selected_chat AND author=i.installer_id) AS text_ok,
+                EXISTS(SELECT 1 FROM attachment_consent WHERE chat=i.selected_chat AND author=i.installer_id) AS files_ok,
+                EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted AND classid=0 AND objid=897670
+                    AND objsubid=1 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) AS ready
+                FROM installation i JOIN service_consent c ON c.chat=i.selected_chat AND c.author=i.installer_id
+                WHERE i.complete AND i.installer_id=%s""",(actor,)).fetchone()
             if not install:
                 abort(403)
-            first = db.execute("""SELECT m.id FROM message m JOIN connection USING(chat)
-                                  WHERE author=%s AND NOT deleted ORDER BY m.id LIMIT 1""",(actor,)).fetchone()
-        return render_template("first_source.html", bot=install["bot_username"], first=first)
+            first = db.execute("""SELECT id FROM message WHERE chat=%s AND author=%s AND NOT deleted
+                                  ORDER BY id LIMIT 1""",(install["selected_chat"],actor)).fetchone()
+            if first:
+                return redirect(url_for("timeline"))
+            if request.method == "POST":
+                if not secrets.compare_digest(session.get("csrf","!"),request.form.get("csrf","")):
+                    abort(403)
+                db.execute("UPDATE installation SET first_sync_requested=true WHERE installer_id=%s",(actor,))
+        return render_template("first_source.html",install=install,checking=request.method=="POST")
 
     def authenticated(fn):
         @wraps(fn)
@@ -208,6 +220,11 @@ def register(app):
                         (actor, actor, actor, actor)).fetchone():
                         abort(403)
                 else:
+                    if db.execute("""SELECT 1 FROM installation i JOIN service_consent c
+                            ON c.author=i.installer_id AND c.chat=i.selected_chat WHERE i.complete AND i.installer_id=%s
+                            AND NOT EXISTS(SELECT 1 FROM message WHERE chat=i.selected_chat AND author=i.installer_id
+                                           AND NOT deleted)""",(actor,)).fetchone():
+                        return redirect(url_for("first_source"))
                     try:
                         g.is_admin = require_current_member(db, actor)
                     except ConsentRequired:

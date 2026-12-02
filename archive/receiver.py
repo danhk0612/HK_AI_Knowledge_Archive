@@ -42,13 +42,13 @@ def run():
                     raise RuntimeError("다른 수신기가 실행 중입니다.")
                 reset_tdlib_session(state["session_revision"])
                 if settings:
-                    run_configured(settings,state["receiver_revision"])
+                    run_configured(settings,state["receiver_revision"],guard)
                     return
                 guard.execute("SELECT pg_advisory_unlock(%s)",(RECEIVER_LOCK,))
             time.sleep(5)
 
 
-def run_configured(settings,revision):
+def run_configured(settings,revision,guard):
     chat, token = settings["chat"], settings["token"]
     os.environ["TELEGRAM_BOT_TOKEN"] = token
     response = requests.post(
@@ -70,10 +70,36 @@ def run_configured(settings,revision):
         db.execute("INSERT INTO connection VALUES(true,%s) ON CONFLICT DO NOTHING",(chat,))
         if db.execute("SELECT chat FROM connection").fetchone()["chat"] != chat:
             raise RuntimeError("설정된 대화가 기존 연결과 다릅니다.")
-    listen(chat,token,settings["api_id"],settings["api_hash"],revision)
+    listen(chat,token,settings["api_id"],settings["api_hash"],revision,guard)
 
 
-def listen(chat, token, api_id, api_hash,revision):
+def first_source_ids(db,chat,token):
+    """Find onboarding candidates only. TDLib must confirm each original before ingest."""
+    owner = db.execute("""SELECT i.installer_id,c.accepted_at FROM installation i
+        JOIN service_consent c ON c.chat=i.selected_chat AND c.author=i.installer_id AND c.terms_version=1
+        WHERE i.complete AND i.selected_chat=%s AND NOT EXISTS
+        (SELECT 1 FROM message WHERE chat=i.selected_chat AND author=i.installer_id AND NOT deleted)""",
+        (chat,)).fetchone()
+    if not owner:
+        return None,[]
+    try:
+        response = requests.post(f"https://api.telegram.org/bot{token}/getUpdates",json={"limit":100,"timeout":0},
+                                 timeout=(3,6),allow_redirects=False)
+        updates = response.json().get("result",[]) if response.ok else []
+    except (requests.RequestException,ValueError):
+        updates = []
+    ids = set()
+    for update in updates:
+        message = update.get("message",{})
+        if (message.get("chat",{}).get("id")==chat and message.get("from",{}).get("id")==owner["installer_id"]
+                and message.get("date",0)>=owner["accepted_at"].timestamp() and not message.get("edit_date")
+                and not message.get("forward_origin") and not message.get("sender_chat")
+                and not message.get("has_protected_content") and message.get("message_id",0)>0):
+            ids.add(message["message_id"] << 20)
+    return owner["installer_id"],sorted(ids)
+
+
+def listen(chat, token, api_id, api_hash,revision,guard):
     os.umask(0o077)
     key_path = Path("/key/database-key")
     if not key_path.exists():
@@ -105,12 +131,22 @@ def listen(chat, token, api_id, api_hash,revision):
     send("getOption", name="version")
     ready = False
     pending = []
+    first_ids = []
+    first_owner = None
+    def request_first():
+        if first_ids:
+            send("getMessage",chat_id=chat,message_id=first_ids[0],**{"@extra":"first-source"})
+
     next_check = time.monotonic()
     while True:
         if not closing and time.monotonic() >= next_check:
             with connect() as db:
                 if db.execute("SELECT receiver_revision FROM installation").fetchone()["receiver_revision"] != revision:
                     close()
+                elif ready and not first_ids and db.execute("""UPDATE installation SET first_sync_requested=false
+                        WHERE first_sync_requested AND receiver_revision=%s RETURNING singleton""",(revision,)).fetchone():
+                    first_owner,first_ids = first_source_ids(db,chat,token)
+                    request_first()
             next_check = time.monotonic()+5
         raw = tdjson.td_receive(1.0)
         if not raw:
@@ -121,6 +157,17 @@ def listen(chat, token, api_id, api_hash,revision):
         if closing:
             if kind == "updateAuthorizationState" and event["authorization_state"]["@type"] == "authorizationStateClosed":
                 return
+            continue
+        if extra == "first-source" and first_ids:
+            mid=first_ids.pop(0)
+            if (kind=="message" and event.get("chat_id")==chat and event.get("id")==mid
+                    and event.get("sender_id",{}).get("user_id")==first_owner and not event.get("edit_date")):
+                with connect() as db:
+                    if db.execute("SELECT receiver_revision FROM installation FOR SHARE").fetchone()["receiver_revision"] == revision:
+                        # Replayed setup messages must never publish a second AI question.
+                        if not event["content"].get("text",{}).get("text","").lower().startswith("/ask"):
+                            receive_event(db,{"@type":"updateNewMessage","message":event},chat,send)
+            request_first()
             continue
         if kind == "updateAuthorizationState":
             state = event["authorization_state"]["@type"]
@@ -156,7 +203,11 @@ def listen(chat, token, api_id, api_hash,revision):
                 ):
                     send("getMessage", chat_id=chat, message_id=row["id"])
             pending.clear()
+            guard.execute("SELECT pg_advisory_lock(897670)")
             ready = True
+            with connect() as db:
+                first_owner,first_ids = first_source_ids(db,chat,token)
+            request_first()
             print("Telegram receiver ready", flush=True)
         elif (kind in ("updateNewMessage", "updateMessageContent", "message", "updateDeleteMessages", "file")
               or (kind == "ok" and isinstance(extra, dict) and extra.get("retry_file_chat") == chat)):
