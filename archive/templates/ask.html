@@ -5,7 +5,7 @@
 <form method="post" class="editor">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">자료에 관한 질문<textarea rows="4" required maxlength="4000" name="q">{{ request.form.get('q', '') }}</textarea></label>
-<small>예: 그저께 구글 현장에서 논의한 내용을 간단히 정리해 줘.</small>
+<small>예: 현장 점검에서 어떤 조치를 결정했고, 누가 맡았어?</small>
 <button class="primary">AI에 질문</button>
 </form>
 {% if error %}<p class="warning" role="status">{{ error }}</p>{% elif answer %}

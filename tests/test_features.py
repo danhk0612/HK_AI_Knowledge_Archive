@@ -222,8 +222,10 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
                 return "fixture", {"data": [{"embedding": [0.1, 0.9]}]}
             if role=="web_chat":
                 context=json.loads(payload["messages"][-1]["content"])
-                if "sources" not in context:
-                    value=json.dumps({"terms":["문서"],"start":None,"end":None})
+                if context.get("stage")=="assess_evidence":
+                    value=json.dumps({"queries":[]})
+                elif "sources" not in context:
+                    value=json.dumps({"need":"요청 내용 확인","queries":[{"terms":["문서"],"scope":"all","author":""}],"start":None,"end":None})
                 elif "draft" in context:
                     value=json.dumps({"answer":"답변","sources":[1]})
                 else:

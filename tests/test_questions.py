@@ -37,8 +37,10 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertEqual(role, "telegram_chat")
             prompt = json.loads(data["messages"][-1]["content"])
             self.assertEqual(prompt["room_history"], [])
+            if prompt.get("stage")=="assess_evidence":
+                return "fixture", {"choices":[{"message":{"content":'{"queries":[]}'}}]}
             if "sources" not in prompt:
-                content=json.dumps({"terms":["자료"],"start":None,"end":None})
+                content=json.dumps({"need":"요청 내용 확인","queries":[{"terms":["자료"],"scope":"all","author":""}],"start":None,"end":None})
             else:
                 self.assertEqual([s["text"] for s in prompt["sources"]], ["자료 허용"])
                 content=json.dumps({"answer":"합성 응답","sources":[1]}) if "draft" in prompt else "초안"
@@ -82,10 +84,12 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
                 self.assertIn("구글 현장",data["input"])
                 return "fixture", {"data":[{"embedding":[0.1,0.2]}]}
             ctx=json.loads(data["messages"][-1]["content"])
+            if ctx.get("stage")=="assess_evidence":
+                return "fixture", {"choices":[{"message":{"content":'{"queries":[]}'}}]}
             if "sources" not in ctx:
                 stages.append("plan")
                 target=ctx["two_days_ago"]
-                content=json.dumps({"terms":["구글 현장"],"start":target,"end":target})
+                content=json.dumps({"need":"요청 내용 확인","queries":[{"terms":["구글 현장"],"scope":"all","author":""}],"start":target,"end":target})
             else:
                 self.assertEqual({r["text"] for r in ctx["sources"]},{"구글 현장 기록 1","구글 현장 기록 2"})
                 stages.append("review" if "draft" in ctx else "draft")
@@ -94,6 +98,37 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
         with patch.dict("os.environ",PGTZ="Asia/Seoul"):
             self.assertEqual(answer(db,"그저께 구글 현장 이야기를 정리해 줘",invoke),("검토된 요약",[2]))
         self.assertEqual(stages,["plan","draft","review"])
+
+    def test_question_follows_a_discovered_reference(self):
+        from archive.ai import answer
+        db=self.db
+        db.execute("INSERT INTO service_consent VALUES(-7,2,1,to_timestamp(0))")
+        db.execute("""INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted) VALUES
+            (-7,1,1,2,now(),'text','현장 점검 결과는 문서 Q17에 기록',false),
+            (-7,2,1,2,now(),'document','Q17 결론: 밸브 교체, 담당 김민수',false),
+            (-7,3,1,2,now(),'text','Q17 미승인 내용',false)""")
+        def query(term):
+            return {"terms":[term],"scope":"all","author":""}
+        def invoke(role,data):
+            if role=="embedding":
+                return "fixture", {"data":[{"embedding":[0.1,0.2]}]}
+            ctx=json.loads(data["messages"][1]["content"])
+            if "sources" not in ctx:
+                result={"need":"점검 결론과 담당자 확인","queries":[query("현장 점검")],"start":None,"end":None}
+            elif ctx.get("stage")=="assess_evidence":
+                texts=[r["text"] for r in ctx["sources"]]
+                self.assertFalse(any("미승인" in t for t in texts))
+                result={"queries":[query("Q17")] if len(texts)==1 else []}
+            elif "draft" not in ctx:
+                self.assertEqual(len(ctx["searches"]),2)
+                self.assertEqual(len(ctx["sources"]),2)
+                result="교체 결정, 담당 김민수"
+            else:
+                result={"answer":"김민수가 밸브를 교체하기로 했습니다.","sources":[2]}
+            text=result if isinstance(result,str) else json.dumps(result,ensure_ascii=False)
+            return "fixture",{"choices":[{"message":{"content":text}}]}
+        result=answer(db,"현장 점검 결과 뭘 하기로 했고 누가 맡았어?",invoke,source_versions=["1/1","2/1"])
+        self.assertEqual(result,("김민수가 밸브를 교체하기로 했습니다.",[2]))
 
     def test_personal_offline_notice(self):
         db = self.db
