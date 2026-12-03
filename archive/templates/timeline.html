@@ -12,11 +12,11 @@
 <label class="field">정렬<select name="sort">{% for k,label in [('new','최신순'),('old','오래된순'),('author','작성자순')] %}<option value="{{ k }}" {% if sort==k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <label class="field">페이지당 표시<select name="size">{% for n in (25,50,100,200) %}<option value="{{ n }}" {% if size==n %}selected{% endif %}>{{ n }}건</option>{% endfor %}</select></label></div>
 {% if filters %}<a href="{{ url_for('timeline') }}">조건 초기화</a>{% endif %}</form>
-<p>검색 결과 {{ count }}건 · {{ page }} / {{ pages }}페이지</p>
 <form method="post" action="{{ url_for('delete_sources',**filters) }}">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
-<div class="actions"><button name="mode" value="selected">선택한 채팅 삭제…</button>
-<button name="mode" value="filtered">검색 결과 전체 삭제…</button></div>
+<div class="chat-toolbar"><p>검색 결과 {{ count }}건 · {{ page }} / {{ pages }}페이지</p>
+<div class="actions"><button name="mode" value="selected">선택 삭제</button>
+<button name="mode" value="filtered" {% if not count %}disabled{% endif %}>{{ '검색 결과 전체 삭제' if g.is_admin else '검색 결과 중 내 채팅 삭제' }}</button></div></div>
 <div class="table-wrap"><table class="chat-list"><colgroup><col class="selection"><col class="timestamp"><col class="author"><col><col class="kind"><col class="analysis-status"></colgroup><thead><tr><th><input type="checkbox" id="select-page" aria-label="현재 페이지에서 삭제 가능한 채팅 전체 선택"></th><th>작성 시각</th><th>작성자</th><th>내용·첨부</th><th>유형</th><th>AI 분석 상태</th></tr></thead><tbody>
 {% for r in rows %}<tr><td>{% if g.is_admin or r.author==g.actor %}<input type="checkbox" name="mid" value="{{ r.id }}" aria-label="채팅 {{ r.id }} 선택">{% endif %}</td><td>{{ r.sent_at.strftime('%Y.%m.%d %H:%M') if r.sent_at else '날짜 미상' }}</td><td>{% if r.author is not none %}<a href="{{ url_for('timeline',**dict(filters,author=r.author)) }}">{{ r.name or r.author }}</a>{% else %}{{ r.name or '미상' }}{% endif %}</td>
 <td><a class="chat-excerpt" href="/source/{{ r.id }}">{{ r.body or r.files|join(', ') or ('원문 #' ~ r.id) }}</a>{% if r.body and r.files %}<small class="chat-excerpt">{{ r.files|join(', ') }}</small>{% endif %}</td><td>{{ r.kind or '미상' }}</td><td>{{ r.analysis_status }}</td></tr>

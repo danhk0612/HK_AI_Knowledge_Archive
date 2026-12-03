@@ -357,7 +357,7 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
         client=app.test_client()
         with client.session_transaction() as session:
             session.update(uid=71,csrf="test")
-        form=dict(csrf="test",action="bot_source_add",author="42")
+        form=dict(csrf="test",action="bot_source_add",author="42",memo="현장 알림")
         with (patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
               patch("archive.views.require_current_member",return_value=True),
               patch.dict("os.environ",TELEGRAM_BOT_TOKEN="11:fixture"),patch("archive.views.telegram") as api):
@@ -367,9 +367,11 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             user["is_bot"]=True
             self.assertEqual(client.post("/admin",data=form).status_code,302)
             self.assertFalse(self.db.execute("SELECT allow_ai FROM bot_source").fetchone()["allow_ai"])
-            self.assertIn("notice",client.get("/admin").get_data(as_text=True))
-            self.assertEqual(client.post("/admin",data=dict(form,action="bot_source_policy",chat=-7,allow_ai="on")).status_code,302)
-            self.assertTrue(self.db.execute("SELECT allow_ai FROM bot_source").fetchone()["allow_ai"])
+            self.assertIn("현장 알림",client.get("/admin").get_data(as_text=True))
+            self.assertEqual(client.post("/admin",data=dict(form,action="bot_source_policy",chat=-7,allow_ai="on",memo="야간 알림")).status_code,302)
+            self.assertEqual(self.db.execute("SELECT allow_ai,memo FROM bot_source").fetchone(),{"allow_ai":True,"memo":"야간 알림"})
+            self.assertEqual(client.post("/admin",data=dict(form,action="bot_source_policy",chat=-7,memo="")).status_code,302)
+            self.assertEqual(self.db.execute("SELECT memo FROM bot_source").fetchone()["memo"],"")
             self.assertEqual(client.post("/admin",data=dict(form,action="bot_source_remove",chat=-7)).status_code,302)
             self.assertIsNone(self.db.execute("SELECT 1 FROM bot_source").fetchone())
 

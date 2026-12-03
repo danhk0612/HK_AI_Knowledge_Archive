@@ -116,3 +116,19 @@ audio { max-width:100% }
 .chat-list td:nth-child(2) { white-space:nowrap }
 .chat-excerpt { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; overflow-wrap:anywhere }
 .chat-list small.chat-excerpt { -webkit-line-clamp:1 }
+
+.bot-settings { align-items:start }
+.bot-settings h3,.chat-toolbar p { margin:0 }
+.bot-settings textarea { width:100%; resize:vertical }
+.check-option { display:flex; align-items:center; gap:8px }
+.check-option input { margin:0 }
+.chat-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin:20px 0 12px }
+.account { border-top:1px solid var(--line); padding-top:12px }
+.account form { margin:0 }
+.account a,.account button { display:flex; align-items:center; width:100%; min-height:40px; padding:8px 12px; border:0; border-inline-start:3px solid transparent; border-radius:0; font:inherit; text-align:start; background:transparent }
+.account a[aria-current] { background:var(--active); border-color:var(--accent) }
+.account :is(a,button):hover { color:var(--accent); background:var(--active) }
+@media(max-width:767px) {
+  .account a,.account button { width:auto; min-height:44px; padding:6px 8px }
+  .chat-toolbar { align-items:flex-start; flex-direction:column }
+}

@@ -449,6 +449,11 @@ def register(app):
                     abort(400,"그룹에 참여한 봇의 숫자 ID를 입력하세요.")
                 chat = current["chat"] if action=="bot_source_add" else form.get("chat",type=int)
                 ai = form.get("allow_ai")=="on"
+                memo = form.get("memo")
+                if memo is not None:
+                    memo = memo.strip()
+                    if len(memo)>500:
+                        abort(400,"봇 메모는 500자까지 입력할 수 있습니다.")
                 if action=="bot_source_add":
                     token = (unseal(state["telegram_credentials"])["token"] if state["telegram_credentials"]
                              else os.getenv("TELEGRAM_BOT_TOKEN",""))
@@ -461,8 +466,8 @@ def register(app):
                          (member.get("status")=="restricted" and member.get("is_member") is True))):
                         abort(400,"연결된 그룹에 참여 중인 봇만 등록할 수 있습니다.")
                     name = user.get("username") or user.get("first_name") or str(author)
-                    if not g.db.execute("""INSERT INTO bot_source(chat,author,name,allow_ai) VALUES(%s,%s,%s,%s)
-                                          ON CONFLICT DO NOTHING""",(chat,author,name,ai)).rowcount:
+                    if not g.db.execute("""INSERT INTO bot_source(chat,author,name,allow_ai,memo) VALUES(%s,%s,%s,%s,%s)
+                                          ON CONFLICT DO NOTHING""",(chat,author,name,ai,memo or "")).rowcount:
                         abort(409,"이미 등록된 봇입니다.")
                 else:
                     g.db.execute("SELECT pg_advisory_xact_lock(%s)",(ANALYSIS_LOCK,))
@@ -473,7 +478,7 @@ def register(app):
                     if action=="bot_source_remove":
                         g.db.execute("DELETE FROM bot_source WHERE chat=%s AND author=%s",(chat,author))
                     else:
-                        g.db.execute("UPDATE bot_source SET allow_ai=%s WHERE chat=%s AND author=%s",(ai,chat,author))
+                        g.db.execute("UPDATE bot_source SET allow_ai=%s,memo=coalesce(%s,memo) WHERE chat=%s AND author=%s",(ai,memo,chat,author))
                     if old["allow_ai"] and (not ai or action=="bot_source_remove"):
                         ids = [r["id"] for r in g.db.execute("""SELECT id FROM message WHERE chat=%s AND origin_chat=%s
                             AND bot_source AND author=%s AND NOT deleted""",(current["chat"],chat,author))]
