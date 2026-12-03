@@ -3,6 +3,7 @@
 {% block content %}
 <h1>{{ title }}</h1>
 {% if detail %}<p>{{ detail }}</p>{% endif %}
+{% if code in (403,503) %}<p><a class="button" href="{{ url_for('recover_connection') }}">관리자 · Telegram 연결 복구</a></p>{% endif %}
 {% if code == 401 %}<p><a class="button" href="{{ url_for('login') }}">Telegram 로그인</a></p>
 {% else %}<p><a href="{{ url_for('index') }}">아카이브로 돌아가기</a></p>{% endif %}
 {% endblock %}

@@ -90,7 +90,10 @@ def import_zip(db, stream, start, end, include_files, root=FILES):
             if len({i.filename for i in entries}) != len(entries) or any(i.compress_type != ZIP_STORED for i in entries):
                 raise ValueError
             manifest = json.loads(archive.read("archive.json"))
-            if manifest["format"] != "hkarchive-source-v1" or manifest["chat"] != chat or not isinstance(manifest["messages"], list):
+            old=db.execute("SELECT previous_group FROM installation WHERE selected_chat=%s",(chat,)).fetchone()
+            same_archive=(manifest["chat"]==chat or (old and old["previous_group"] is not None
+                          and manifest["chat"]==old["previous_group"]))
+            if manifest["format"] != "hkarchive-source-v1" or not same_archive or not isinstance(manifest["messages"], list):
                 raise ValueError
             for row in manifest["messages"]:
                 ts = datetime.fromisoformat(row["sent_at"]) if row["sent_at"] else None

@@ -10,6 +10,7 @@ from zipfile import BadZipFile, ZipFile, is_zipfile
 from werkzeug.exceptions import BadRequest
 
 from archive.credentials import telegram_settings
+from archive.reconnect import UPGRADED_MESSAGES
 from archive.lifecycle import FILES, LOCK, apply
 from archive.transfer import source_chat, transfer_start
 
@@ -68,6 +69,7 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                 raise BadRequest("현재 연결된 대화를 이 파일에서 식별할 수 없습니다.")
             record, = candidates
             counts["name"] = str(record.get("name") or chat)[:160]
+            upgraded=db.execute("SELECT previous_group IS NOT NULL upgraded FROM installation").fetchone()["upgraded"]
             shared_ids = record["type"] == "private_supergroup"
             unknown = db.execute("""SELECT EXISTS(SELECT 1 FROM message WHERE chat=%s AND deleted
                 AND deleted_fingerprint IS NULL) uncertain,min(accepted_at) since
@@ -95,8 +97,8 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                     if field in row:
                         kind = category
                         metadata[category] = row[field]
-                mid = rid << 20
-                key = hashlib.sha256(json.dumps([rid,sender,ts.isoformat()],ensure_ascii=False).encode()).hexdigest()
+                mid = (rid << 20) + (UPGRADED_MESSAGES if upgraded and shared_ids else 0)
+                key = hashlib.sha256(json.dumps(([chat] if upgraded and shared_ids else [])+[rid,sender,ts.isoformat()],ensure_ascii=False).encode()).hexdigest()
                 counts["selected"] += 1
                 available = False
                 if path and include_files and archive:

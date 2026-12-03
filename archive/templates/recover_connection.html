@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Telegram 연결 복구 · 지식 아카이브{% endblock %}
+{% block content %}
+<h1>Telegram 연결 복구</h1>
+<p>기존 대화와 봇의 관리자 권한을 확인하고 수신기를 다시 연결합니다. 그룹이 슈퍼그룹으로 바뀌었다면 Telegram이 확인한 새 그룹 ID로 이전합니다. 보관 자료와 회원·동의 기록은 유지됩니다.</p>
+<form method="post" class="paper form-grid">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<details><summary>봇 자격 증명도 교체할 때</summary>
+<label class="field">봇 토큰<input type="password" name="token" autocomplete="new-password"></label>
+<label class="field">Telegram API ID<input type="number" min="1" name="api_id"></label>
+<label class="field">Telegram API 해시<input type="password" name="api_hash" autocomplete="new-password"></label></details>
+<button class="primary">연결 확인하고 복구</button></form>
+{% endblock %}

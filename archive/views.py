@@ -24,6 +24,7 @@ from flask import (
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
 from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, refresh_analysis, request_backlog
 from archive.desktop import desktop_import
+from archive.reconnect import reconnect
 from archive.commands import ALIASES, COMMANDS
 from archive.db import ANALYSIS_LOCK, connect
 from archive.credentials import unseal
@@ -100,6 +101,7 @@ def register(app):
         session.pop("oidc_update",None)
         session["setup_login"] = request.args.get("purpose") == "setup"
         settings = login_settings(session["setup_login"])
+        session["recovery_login"] = request.args.get("purpose") == "recovery"
         session["withdraw_login"] = request.args.get("purpose") == "withdraw"
         return client(settings["client_id"],settings["client_secret"]).authorize_redirect(
             settings["redirect_uri"], nonce=secrets.token_urlsafe(32)
@@ -138,6 +140,7 @@ def register(app):
                 if not changed:
                     abort(409)
             return redirect(url_for("admin"))
+        recovery_login = session.pop("recovery_login",False)
         withdraw_only = session.pop("withdraw_login", False)
         name = str(claims.get("name") or claims.get("given_name") or "").strip()[:128]
         if setup:
@@ -163,6 +166,9 @@ def register(app):
         session.clear()
         session["generation"] = generation
         session["csrf"] = secrets.token_urlsafe(32)
+        if recovery_login:
+            session["recovery_uid"]=int(user_id)
+            return redirect(url_for("recover_connection"))
         if withdraw_only:
             session["withdraw_uid"] = int(user_id)
             return redirect(url_for("withdraw_consent"))
@@ -176,6 +182,31 @@ def register(app):
         if setup:
             return redirect(url_for("first_source"))
         return redirect(url_for("library"))
+
+    @app.route("/recover-connection",methods=["GET","POST"])
+    def recover_connection():
+        actor=session.get("uid") or session.get("join_uid") or session.get("recovery_uid")
+        if not actor:
+            return redirect(url_for("login",purpose="recovery"))
+        with connect() as db:
+            db.execute("SELECT pg_advisory_xact_lock(897669)")
+            state=db.execute("SELECT generation,complete FROM installation").fetchone()
+            if session.get("generation",0)!=state["generation"]:
+                session.clear()
+                return redirect(url_for("login",purpose="recovery"))
+            if not state["complete"] or not db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(actor,)).fetchone():
+                abort(403,"기존 아카이브 관리자 계정으로 로그인하세요.")
+            if request.method=="POST":
+                if not secrets.compare_digest(session.get("csrf","!"),request.form.get("csrf","")):
+                    abort(403)
+                replacement=None
+                if any(request.form.get(k) for k in ("token","api_id","api_hash")):
+                    _,replacement=bot_form()
+                reconnect(db,actor,credentials=replacement)
+                session.pop("recovery_uid",None)
+                session["join_uid"]=actor
+                return redirect(url_for("join"))
+        return render_template("recover_connection.html")
 
     @app.route("/setup/first-source",methods=["GET","POST"])
     def first_source():
@@ -356,7 +387,7 @@ def register(app):
                 setup_token = secrets.token_urlsafe(32)
                 state = g.db.execute("""UPDATE installation SET complete=false,chat_mode=NULL,installer_id=NULL,
                     selected_chat=NULL,telegram_credentials=NULL,oidc_credentials=NULL,pending_oidc=NULL,
-                    last_received=NULL,code_hash=NULL,session_hash=%s,challenge=NULL,challenge_until=NULL,bot_username=NULL,
+                    last_received=NULL,previous_group=NULL,code_hash=NULL,session_hash=%s,challenge=NULL,challenge_until=NULL,bot_username=NULL,
                     generation=generation+1,receiver_revision=receiver_revision+1,session_revision=session_revision+1
                     RETURNING generation""",(digest(setup_token),)).fetchone()
                 session.clear()
