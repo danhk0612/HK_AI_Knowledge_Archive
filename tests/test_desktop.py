@@ -16,6 +16,23 @@ from test_archive import ArchiveFixture
 
 
 class Desktop(ArchiveFixture, unittest.TestCase):
+    def test_supergroup_signed_history(self):
+        chat = -1000000000007
+        self.db.execute("UPDATE connection SET chat=%s",(chat,))
+        record = {"id":7,"type":"private_supergroup","messages":[
+            {"id":rid,"from_id":"user90","date_unixtime":"123","type":"message","text":str(rid)}
+            for rid in (-1,1,0)]}
+        def run(save):
+            return desktop_import(self.db,BytesIO(json.dumps(record).encode()),None,None,False,save=save,root=self.root)
+        preview = run(False)
+        self.assertEqual((preview["selected"],preview["unsupported"]),(2,1))
+        self.assertEqual(run(True)["added"],2)
+        legacy = self.db.execute("SELECT id FROM message WHERE body='-1'").fetchone()["id"]
+        self.assertNotEqual(legacy,1<<20)
+        apply(self.db,chat,legacy,124,deleted=True)
+        self.assertEqual(run(True)["duplicate"],2)
+        self.assertEqual(self.db.execute("SELECT id FROM message WHERE NOT deleted").fetchall(),[{"id":1<<20}])
+
     def test_pdf_and_office_text(self):
         pdf = BytesIO(b"")
         pdf.write(b"%PDF-1.4\n")

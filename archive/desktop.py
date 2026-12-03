@@ -74,7 +74,6 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
             record, = candidates
             counts["name"] = str(record.get("name") or chat)[:160]
             offset=message_offset(db,chat)
-            shared_ids = record["type"] == "private_supergroup"
             unknown = db.execute("""SELECT EXISTS(SELECT 1 FROM message WHERE chat=%s AND deleted
                 AND deleted_fingerprint IS NULL) uncertain,min(accepted_at) since
                 FROM service_consent WHERE chat=%s""",(chat,chat)).fetchone()
@@ -84,7 +83,9 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                     counts["excluded"] += 1
                     continue
                 rid = row["id"]
-                if type(rid) is not int or not 0 < rid < 2**31 or row.get("type") not in ("message","service"):
+                supergroup = record["type"] == "private_supergroup"
+                if (type(rid) is not int or not 0 < abs(rid) < 2**31 or (rid < 0 and not supergroup)
+                        or row.get("type") not in ("message","service")):
                     counts["unsupported"] += 1
                     continue
                 sender = row.get("from_id") or row.get("actor_id") or ""
@@ -101,7 +102,10 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                     if field in row:
                         kind = category
                         metadata[category] = row[field]
-                mid = (rid << 20) + (offset if shared_ids else 0)
+                # Negative Desktop IDs belong to pre-upgrade history, outside the current TDLib ID space.
+                shared_ids = supergroup and rid > 0
+                if shared_ids:
+                    mid = (rid << 20) + offset
                 key = hashlib.sha256(json.dumps(([chat] if offset else [])+[rid,sender,ts.isoformat()],ensure_ascii=False).encode()).hexdigest()
                 counts["selected"] += 1
                 available = False
