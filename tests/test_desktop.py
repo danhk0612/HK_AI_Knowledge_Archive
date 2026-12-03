@@ -8,6 +8,7 @@ from zipfile import ZipFile
 from archive.access import eligible
 from archive.consent import receive_event
 from archive.desktop import desktop_import
+from archive.import_job import enqueue, process_job
 from archive.documents import extract, index_documents
 from archive.daily import process_one, reindex_one
 from archive.lifecycle import apply
@@ -16,6 +17,40 @@ from test_archive import ArchiveFixture
 
 
 class Desktop(ArchiveFixture, unittest.TestCase):
+    def test_background_upload(self):
+        self.db.execute("INSERT INTO member VALUES(7,true)")
+        payload=json.dumps({"id":7,"type":"private_group","messages":[
+            {"id":n,"type":"message","date_unixtime":"123","text":"fixture","from_id":"user90"}
+            for n in range(1,1001)]}).encode()
+        with (app.test_client() as client,
+              patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.import_job.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member",return_value=True),
+              patch("archive.views.enqueue",lambda *args:enqueue(*args,root=self.root))):
+            with client.session_transaction() as session:
+                session.update(uid=7,csrf="fixture")
+            def post(action):
+                return client.post("/admin",data={"csrf":"fixture","action":action,"confirmed":"yes",
+                    "archive":(BytesIO(payload),"result.json")})
+            self.assertEqual(post("desktop_preview").json["selected"],1000)
+            self.assertEqual(post("desktop_import").location,"/admin#desktop-job")
+            self.assertIsNone(self.db.execute("SELECT 1 FROM message").fetchone())
+            self.assertEqual(post("desktop_preview").status_code,200)
+            self.assertEqual(post("desktop_import").status_code,409)
+            process_job(self.root)
+            self.assertEqual(self.db.execute("SELECT count(*) n FROM message").fetchone()["n"],1000)
+            self.assertIn("추가 1000건",client.get("/admin").get_data(as_text=True))
+            self.assertFalse(list(self.root.glob("desktop-*")))
+
+    def test_background_failure(self):
+        self.db.execute("INSERT INTO member VALUES(7,true)")
+        enqueue(self.db,BytesIO(b"invalid"),None,None,False,7,1000,root=self.root)
+        with patch("archive.import_job.connect",lambda:contextlib.nullcontext(self.db)):
+            process_job(self.root)
+        self.assertTrue(self.db.execute("SELECT error FROM desktop_import_job").fetchone()["error"])
+        self.assertIsNone(self.db.execute("SELECT 1 FROM message").fetchone())
+        self.assertFalse(list(self.root.glob("desktop-*")))
+
     def test_supergroup_signed_history(self):
         chat = -1000000000007
         self.db.execute("UPDATE connection SET chat=%s",(chat,))

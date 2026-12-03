@@ -52,6 +52,7 @@ services:
       web:
         condition: service_healthy
     environment:
+      ARCHIVE_SETTINGS_KEY: ${ARCHIVE_SETTINGS_KEY:-}
       PGHOST: /var/run/postgresql
       PGDATABASE: archive
       PGUSER: postgres

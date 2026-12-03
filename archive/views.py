@@ -24,6 +24,7 @@ from flask import (
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
 from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, openai_models, refresh_analysis, request_backlog
 from archive.consent_files import collection_limits
+from archive.import_job import BACKGROUND_THRESHOLD, WORK_LOCK, enqueue
 from archive.desktop import MAX_JSON_BYTES, MAX_MEDIA_BYTES, desktop_import
 from archive.reconnect import reconnect
 from archive.commands import ALIASES, COMMANDS
@@ -460,7 +461,7 @@ def register(app):
                     g.db.execute("SELECT pg_advisory_xact_lock(%s)",(key,))
                 if not g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone():
                     abort(403)
-                for table in ("telegram_group_history","room","member","service_invite","topic","message","service_consent",
+                for table in ("desktop_import_job","telegram_group_history","room","member","service_invite","topic","message","service_consent",
                               "question_step_usage","ingestion_cursor","connection","ai_policy","ai_limit","ai_usage","ai_gateway"):
                     g.db.execute(f"DELETE FROM {table}")
                 g.db.execute("""INSERT INTO ai_gateway(gateway,enabled,key_source)
@@ -571,11 +572,17 @@ def register(app):
                 saving = form["action"] == "desktop_import"
                 if saving and (form.get("confirmed") != "yes" or session.get("desktop_preview") != identity):
                     abort(400,"같은 파일과 옵션으로 미리본 뒤 경고를 확인하세요.")
+                selected = session.get("desktop_selected",0)
+                if saving and selected >= BACKGROUND_THRESHOLD:
+                    enqueue(g.db,upload.stream,start,end,files,g.actor,selected)
+                    session.pop("desktop_preview",None)
+                    return redirect(url_for("admin",_anchor="desktop-job"))
                 result = desktop_import(g.db,upload.stream,start,end,files,save=saving)
                 if saving:
                     session.pop("desktop_preview",None)
                     session["desktop_result"] = result
                     return redirect(url_for("admin"))
+                session["desktop_selected"] = result["selected"]
                 session["desktop_preview"] = identity
                 return result
             if form.get("action") in ("export", "import"):
@@ -637,6 +644,10 @@ def register(app):
             return redirect(url_for("admin"))
         return render_template(
             "admin.html", model_roles=MODEL_ROLES,
+            desktop_job=g.db.execute("""SELECT selected,result,error,EXISTS(SELECT 1 FROM pg_locks
+                WHERE locktype='advisory' AND classid=0 AND objid=%s AND granted
+                AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) AS running
+                FROM desktop_import_job""",(WORK_LOCK,)).fetchone(),
             desktop_json_mib=MAX_JSON_BYTES // 1024**2, desktop_media_gib=MAX_MEDIA_BYTES // 1024**3,
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
             outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
