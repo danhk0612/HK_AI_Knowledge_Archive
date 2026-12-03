@@ -53,6 +53,40 @@ def worker_online(db):
         AND objid=897668 AND objsubid=1 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())""").fetchone()
 
 
+def excerpt(text, limit):
+    line = " ".join((text or "").split())
+    return line if len(line)<=limit else line[:limit-1]+"…"
+
+
+def preview_line(row, limit):
+    if row["kind"] in ("contact","location"):
+        content = "연락처 공유" if row["kind"]=="contact" else "위치 공유"
+    else:
+        content = " · ".join(part for part in (row["body"],row["filename"]) if part) or "첨부 자료"
+    stamp = row["sent_at"].strftime("%m/%d %H:%M") if row["sent_at"] else ""
+    return " ".join(part for part in (stamp,excerpt(content,limit)) if part)
+
+
+def list_preview(db,chat,*,term=None,day=None):
+    condition = "m.sent_at::date=%s"
+    params = [chat,day]
+    if term is not None:
+        condition = """(strpos(lower(m.body),lower(%s))>0 OR EXISTS (
+            SELECT 1 FROM attachment f WHERE (f.chat,f.id)=(m.chat,m.id)
+            AND strpos(lower(concat_ws(' ',f.filename,f.search_text)),lower(%s))>0))"""
+        params = [chat,term,term]
+    rows=db.execute(f"""SELECT m.body,m.kind,m.sent_at,
+        (SELECT min(filename) FROM attachment WHERE (chat,id)=(m.chat,m.id)) filename
+        FROM message m WHERE m.chat=%s AND NOT m.deleted AND NOT m.desktop AND {condition}
+        ORDER BY m.sent_at DESC NULLS LAST,m.id DESC LIMIT 4""",params).fetchall()
+    if not rows:
+        return "채팅에 표시할 실시간 수집 자료가 없습니다."
+    lines = ["• "+preview_line(row,90) for row in rows[:3]]
+    if len(rows)>3:
+        lines.append("추가 결과는 웹에서 확인하세요.")
+    return "\n".join(lines)
+
+
 def handle_command(db,msg,send):
     name,mention,arg = parse_command(msg["content"]["text"]["text"])
     if not name:
@@ -65,9 +99,9 @@ def handle_command(db,msg,send):
         return False
     chat = msg["chat_id"]
     actor = msg["sender_id"]["user_id"]
-    def link(label,path,**query):
+    def link(label,path,*,preview=None,**query):
         url = web_link(db,path,**query)
-        send_text(send,chat,label if url else "웹 주소를 확인할 수 없습니다. 관리자에게 문의하세요.",button=label,url=url)
+        send_text(send,chat,preview or (label if url else "웹 주소를 확인할 수 없습니다."),button=label,url=url)
     if name=="help":
         send_text(send,chat,"\n".join(f"/{key} · /{ALIASES[key]} — {value}" for key,value in COMMANDS.items()),
                   button="전체 사용법",url=web_link(db,"/telegram-guide"))
@@ -80,7 +114,8 @@ def handle_command(db,msg,send):
         send_text(send,chat,"/질문 뒤에 질문을 입력하세요. 자료 하나를 지정하려면 그 메시지에 답장하세요.")
     elif name=="search":
         if arg:
-            link("검색 결과 열기","/timeline",q=arg[:500])
+            term=arg[:500]
+            link("전체 검색 결과","/timeline",preview="검색 결과\n"+list_preview(db,chat,term=term),q=term)
         else:
             send_text(send,chat,"예: /검색 견적서")
     elif name in ("today","digest"):
@@ -95,33 +130,42 @@ def handle_command(db,msg,send):
             except ValueError:
                 send_text(send,chat,"예: /브리핑 어제 또는 /digest 2026-12-03")
                 return True
+        preview=list_preview(db,chat,day=day)
         if name=="digest" and db.execute("""SELECT 1 FROM discussion WHERE day=%s UNION ALL
                 SELECT 1 FROM classification JOIN message USING(chat,id) WHERE NOT deleted
                 AND summary IS NOT NULL AND sent_at::date=%s LIMIT 1""",(day,day)).fetchone():
-            link(f"{day} 요약 열기","/timeline/summaries",date=day)
+            link("날짜별 요약과 출처","/timeline/summaries",preview=f"{day} · 저장된 요약이 있습니다.\n최근 자료\n{preview}",date=day)
         else:
-            link(f"{day} 전체 채팅 열기","/timeline",start=day,end=day)
+            heading = "일일 요약 생성 전 · 최근 자료" if name=="digest" else "최근 자료"
+            link("해당 날짜 전체 채팅","/timeline",preview=f"{day} · {heading}\n{preview}",start=day,end=day)
     elif name=="status":
         if db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(actor,)).fetchone():
-            link("관리자 운영 상태 열기","/admin")
+            ai=db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]
+            link("관리자 운영 상태","/admin",preview="Telegram 수신 중 · AI 자동 처리 "+("준비됨" if ai else "대기 중"))
         else:
             send_text(send,chat,"아카이브 관리자 전용 명령입니다.")
     elif name in ("source","summary"):
         mid=(source_metadata(msg) or {}).get("reply_id")
-        row=db.execute("""SELECT m.version,c.summary FROM message m LEFT JOIN classification c USING(chat,id)
+        row=db.execute("""SELECT m.version,c.summary,m.desktop,m.body,m.kind,m.sent_at,
+            (SELECT min(filename) FROM attachment WHERE (chat,id)=(m.chat,m.id)) filename
+            FROM message m LEFT JOIN classification c USING(chat,id)
             WHERE m.chat=%s AND m.id=%s AND NOT m.deleted""",(chat,mid)).fetchone() if mid else None
         if not mid:
             send_text(send,chat,"대상 메시지에 답장으로 명령을 보내세요.")
         elif not row:
             send_text(send,chat,"이 메시지의 보관본을 찾을 수 없습니다.")
         elif name=="source":
-            link("원문 열기",f"/source/{mid}")
+            preview="가져온 자료입니다. 웹에서 원문을 확인하세요." if row["desktop"] else preview_line(row,300)
+            link("원문 열기",f"/source/{mid}",preview=preview)
         elif worker_online(db):
             db.execute("SELECT pg_notify('telegram_question',%s)",
                        (f"summary/{chat}/{actor}/{mid}/{row['version']}",))
         elif row["summary"]:
-            link("보관된 요약 열기",f"/source/{mid}")
+            link("보관된 요약 열기",f"/source/{mid}",preview="이 원문에는 저장된 AI 요약이 있습니다. 회원 화면에서 확인하세요.")
         else:
-            send_text(send,chat,"저장된 요약이 없고 Telegram AI 연결이 꺼져 있습니다.",
+            notice="저장된 요약이 없고 Telegram AI 연결이 꺼져 있습니다."
+            if not row["desktop"]:
+                notice+="\n원문 일부 · "+preview_line(row,180)
+            send_text(send,chat,notice,
                       button="원문 열기",url=web_link(db,f"/source/{mid}"))
     return True

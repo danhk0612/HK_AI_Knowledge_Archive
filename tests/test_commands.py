@@ -32,6 +32,7 @@ class Commands(ArchiveFixture,unittest.TestCase):
             self.assertEqual(parse_qs(url().query),{"q":["설계 & 계획"]})
             receive("/원문",True)
             self.assertEqual(url().path,"/source/31")
+            self.assertIn("본문",send.call_args.kwargs["input_message_content"]["text"]["text"])
             receive("/오늘")
             self.assertEqual(parse_qs(url().query)["start"],parse_qs(url().query)["end"])
             receive("/브리핑 2026-12-03")
@@ -51,6 +52,20 @@ class Commands(ArchiveFixture,unittest.TestCase):
             receive("/검색@다른봇 단어")
             send.assert_not_called()
         self.assertIsNone(self.db.execute("SELECT 1 FROM message WHERE id=51").fetchone())
+
+    def test_limited_chat_preview(self):
+        from archive.commands import list_preview
+        for i in range(1,7):
+            self.db.execute("""INSERT INTO message(chat,id,version,body,kind,desktop,deleted)
+                VALUES(-7,%s,1,%s,%s,%s,%s)""",(i,"term "+str(i)+"x"*130,
+                    "contact" if i==4 else "text",i==6,i==5))
+        preview=list_preview(self.db,-7,term="term")
+        self.assertEqual(preview.count("•"),3)
+        self.assertIn("추가 결과",preview)
+        self.assertIn("연락처 공유",preview)
+        self.assertIn("term 3",preview)
+        for value in ("term 4","term 5","term 6","x"*100):
+            self.assertNotIn(value,preview)
 
     def test_targeted_ai(self):
         db=self.db
