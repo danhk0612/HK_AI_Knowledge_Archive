@@ -81,7 +81,11 @@ th { color:var(--muted); font-size:13px; background:var(--subtle) }
 .policy-budget > div { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:16px }
 @media(max-width:767px) { .policy-budget > div { grid-template-columns:minmax(0,1fr) } }
 .actions { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px }
-.form-grid > button { align-self:end; justify-self:start }
+.form-grid > .full-row { grid-column:1/-1 }
+.transfer-title, #desktop-summary { margin:0 }
+#desktop-summary:empty { display:none }
+#desktop-confirm .actions { margin-top:16px }
+.form-grid > button { grid-column:1/-1; align-self:end; justify-self:start }
 .form-grid > details { min-width:0 }
 .paper + .paper { margin-top:12px }
 button:disabled { color:var(--muted); background:var(--subtle); cursor:not-allowed }
