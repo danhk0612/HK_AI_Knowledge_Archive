@@ -367,6 +367,27 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertLess(oldest.index('href="/source/1"'),oldest.index('href="/source/3"'))
             self.assertEqual(client.get("/timeline?sort=bad").status_code,400)
 
+    def test_timeline_author_link_and_analysis(self):
+        for mid,author in ((1,71),(2,71),(3,72)):
+            apply(self.db,-7,mid,1,author=author,body="meeting",sent_at="2026-11-01")
+        self.db.execute("INSERT INTO service_consent VALUES(-7,71,1,to_timestamp(1))")
+        self.db.execute("INSERT INTO classification(chat,id,summary) VALUES(-7,1,'summary')")
+        self.db.execute("INSERT INTO daily_result VALUES(-7,1,1)")
+        with (app.test_client() as client,patch("archive.views.connect",lambda: contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            with client.session_transaction() as session:
+                session.update(uid=71,csrf="test")
+            html=client.get("/timeline?q=meeting&page=2").get_data(as_text=True)
+            self.assertIn("대상 제외 · 동의 범위 밖",html)
+            link=unescape(re.search(r'href="([^"]*author=71[^"]*)">71</a>',html)[1])
+            self.assertNotIn("page=",link)
+            self.assertIn("q=meeting",link)
+            page=client.get(link).get_data(as_text=True)
+            self.assertIn("검색 결과 2건",page)
+            self.assertIn("분석 완료",page)
+            self.assertIn("분석 대상 · 보류",page)
+            self.assertNotIn('href="/source/3"',page)
+
     def test_admin_factory_reset(self):
         self.event(1,author=71,body="fixture")
         self.db.execute("INSERT INTO member VALUES(71,true),(72,false)")

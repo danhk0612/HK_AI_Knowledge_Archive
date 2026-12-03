@@ -107,11 +107,12 @@ textarea { resize:vertical }
 .document-preview { width:100%; height:65vh; border:1px solid var(--line) }
 audio { max-width:100% }
 
-.chat-list { table-layout:fixed; min-width:44rem }
+.chat-list { table-layout:fixed; min-width:54rem }
 .chat-list .selection { width:3rem }
 .chat-list .timestamp { width:11rem }
 .chat-list .author { width:7rem }
 .chat-list .kind { width:7rem }
+.chat-list .analysis-status { width:10rem }
 .chat-list td:nth-child(2) { white-space:nowrap }
 .chat-excerpt { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; overflow-wrap:anywhere }
 .chat-list small.chat-excerpt { -webkit-line-clamp:1 }

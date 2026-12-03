@@ -740,11 +740,21 @@ def register(app):
         page = min(page,pages)
         rows = g.db.execute("""SELECT m.id,m.sent_at,m.kind,m.author,m.body,m.file_status,
             coalesce(p.name,m.metadata->>'sender') name,
+            coalesce((SELECT CASE
+                WHEN d.version=s.version THEN CASE WHEN c.summary IS NOT NULL THEN '분석 완료' ELSE '분석할 내용 없음' END
+                WHEN coalesce(s.body,'')='' AND s.file_status IS DISTINCT FROM 'ready' THEN '분석할 내용 없음'
+                WHEN m.analysis_queue='review' THEN '검토 필요'
+                WHEN m.analysis_queue='requested' THEN '처리 요청됨'
+                WHEN m.analysis_queue='held' THEN '분석 대상 · 보류'
+                ELSE '분석 대상 · 정기 처리 대기' END
+                FROM ai_source s LEFT JOIN daily_result d USING(chat,id)
+                LEFT JOIN classification c USING(chat,id) WHERE (s.chat,s.id)=(m.chat,m.id)),
+                '대상 제외 · 동의 범위 밖') analysis_status,
             ARRAY(SELECT filename FROM attachment a WHERE (a.chat,a.id)=(m.chat,m.id) ORDER BY filename) files"""
             +source+" ORDER BY "+order[sort]+" LIMIT %s OFFSET %s",[*params,size,(page-1)*size]).fetchall()
-        authors = g.db.execute("""SELECT DISTINCT m.author,p.name FROM message m JOIN connection USING(chat)
+        authors = g.db.execute("""SELECT m.author,coalesce(p.name,max(m.metadata->>'sender')) name FROM message m JOIN connection USING(chat)
             LEFT JOIN member_profile p ON p.id=m.author WHERE NOT m.deleted AND m.author IS NOT NULL
-            ORDER BY p.name,m.author""").fetchall()
+            GROUP BY m.author,p.name ORDER BY name,m.author""").fetchall()
         kinds = g.db.execute("SELECT DISTINCT kind FROM message JOIN connection USING(chat) WHERE NOT deleted AND kind IS NOT NULL ORDER BY kind").fetchall()
         return render_template("timeline.html",rows=rows,authors=authors,kinds=kinds,page=page,pages=pages,
                                size=size,sort=sort,count=count,more=page<pages,filters=filters)

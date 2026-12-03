@@ -17,10 +17,10 @@
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <div class="actions"><button name="mode" value="selected">선택한 채팅 삭제…</button>
 <button name="mode" value="filtered">검색 결과 전체 삭제…</button></div>
-<div class="table-wrap"><table class="chat-list"><colgroup><col class="selection"><col class="timestamp"><col class="author"><col><col class="kind"></colgroup><thead><tr><th><input type="checkbox" id="select-page" aria-label="현재 페이지에서 삭제 가능한 채팅 전체 선택"></th><th>작성 시각</th><th>작성자</th><th>내용·첨부</th><th>유형</th></tr></thead><tbody>
-{% for r in rows %}<tr><td>{% if g.is_admin or r.author==g.actor %}<input type="checkbox" name="mid" value="{{ r.id }}" aria-label="채팅 {{ r.id }} 선택">{% endif %}</td><td>{{ r.sent_at.strftime('%Y.%m.%d %H:%M') if r.sent_at else '날짜 미상' }}</td><td>{{ r.name or r.author or '미상' }}</td>
-<td><a class="chat-excerpt" href="/source/{{ r.id }}">{{ r.body or r.files|join(', ') or ('원문 #' ~ r.id) }}</a>{% if r.body and r.files %}<small class="chat-excerpt">{{ r.files|join(', ') }}</small>{% endif %}</td><td>{{ r.kind or '미상' }}</td></tr>
-{% else %}<tr><td colspan="5">조건에 맞는 채팅이 없습니다.</td></tr>{% endfor %}</tbody></table></div></form>
+<div class="table-wrap"><table class="chat-list"><colgroup><col class="selection"><col class="timestamp"><col class="author"><col><col class="kind"><col class="analysis-status"></colgroup><thead><tr><th><input type="checkbox" id="select-page" aria-label="현재 페이지에서 삭제 가능한 채팅 전체 선택"></th><th>작성 시각</th><th>작성자</th><th>내용·첨부</th><th>유형</th><th>AI 분석 상태</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{% if g.is_admin or r.author==g.actor %}<input type="checkbox" name="mid" value="{{ r.id }}" aria-label="채팅 {{ r.id }} 선택">{% endif %}</td><td>{{ r.sent_at.strftime('%Y.%m.%d %H:%M') if r.sent_at else '날짜 미상' }}</td><td>{% if r.author is not none %}<a href="{{ url_for('timeline',**dict(filters,author=r.author)) }}">{{ r.name or r.author }}</a>{% else %}{{ r.name or '미상' }}{% endif %}</td>
+<td><a class="chat-excerpt" href="/source/{{ r.id }}">{{ r.body or r.files|join(', ') or ('원문 #' ~ r.id) }}</a>{% if r.body and r.files %}<small class="chat-excerpt">{{ r.files|join(', ') }}</small>{% endif %}</td><td>{{ r.kind or '미상' }}</td><td>{{ r.analysis_status }}</td></tr>
+{% else %}<tr><td colspan="6">조건에 맞는 채팅이 없습니다.</td></tr>{% endfor %}</tbody></table></div></form>
 <script src="{{ url_for('static',filename='select-chats.js') }}" defer></script>
 {% include "list_pages.html" %}
 {% endblock %}
