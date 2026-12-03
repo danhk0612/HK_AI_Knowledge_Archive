@@ -23,7 +23,7 @@ from flask import (
 
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
 from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, openai_models, refresh_analysis, request_backlog
-from archive.desktop import desktop_import
+from archive.desktop import MAX_JSON_BYTES, MAX_MEDIA_BYTES, desktop_import
 from archive.reconnect import reconnect
 from archive.commands import ALIASES, COMMANDS
 from archive.db import ANALYSIS_LOCK, connect
@@ -609,6 +609,7 @@ def register(app):
             return redirect(url_for("admin"))
         return render_template(
             "admin.html", model_roles=MODEL_ROLES,
+            desktop_json_mib=MAX_JSON_BYTES // 1024**2, desktop_media_gib=MAX_MEDIA_BYTES // 1024**3,
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
             outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
             receiver_status=g.db.execute("""SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory'

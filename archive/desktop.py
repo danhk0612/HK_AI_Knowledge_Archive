@@ -15,6 +15,10 @@ from archive.lifecycle import FILES, LOCK, apply
 from archive.transfer import source_chat, transfer_start
 
 
+MAX_JSON_BYTES = 128 * 1024**2
+MAX_MEDIA_BYTES = 2 * 1024**3
+
+
 def matches(db, chat, record):
     peer, kind = record.get("id"), record.get("type")
     if type(peer) is not int or peer <= 0:
@@ -56,9 +60,9 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
     try:
         with ExitStack() as stack:
             manifest, archive, prefix = file_members(stream,stack)
-            raw = manifest.read(128*1024*1024+1)
-            if len(raw) > 128*1024*1024:
-                raise BadRequest("JSON이 128 MiB를 초과합니다. 기간을 나누어 내보내세요.")
+            raw = manifest.read(MAX_JSON_BYTES+1)
+            if len(raw) > MAX_JSON_BYTES:
+                raise BadRequest(f"JSON이 {MAX_JSON_BYTES // 1024**2} MiB를 초과합니다. Telegram Desktop에서 기간을 나누어 다시 내보내세요.")
             data = json.loads(raw)
             owner = data.get("personal_information",{}).get("user_id")
             if chat > 0 and owner is not None and owner != chat:
@@ -106,7 +110,7 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                     if not part.is_absolute() and ".." not in part.parts and "\\" not in path:
                         try:
                             info = archive.getinfo(prefix+path)
-                            available = not info.is_dir() and info.file_size <= 2*1024**3
+                            available = not info.is_dir() and info.file_size <= MAX_MEDIA_BYTES
                         except KeyError:
                             pass
                 if include_files and path and not available:
