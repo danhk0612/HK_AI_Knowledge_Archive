@@ -5,7 +5,7 @@ import json
 
 import requests
 
-from archive.ai import Unavailable, answer, call
+from archive.ai import QuestionBudget, Unavailable, answer, call
 from archive.consent_files import eligible_source
 from archive.consent import telegram_human_member
 from archive.credentials import unseal
@@ -59,6 +59,9 @@ def source_reply(db,chat,mid,sources,question,invoke,*,version=None):
     body=row["summary"] if not question else None
     if not body:
         try:
+            if question:
+                invoke = QuestionBudget(db,invoke)
+                invoke.stage = "지정 원문"
             text=searchable_text(db,row,invoke) or row["summary"]
             if not text:
                 return {"chat_id":chat,"text":"이 원문에서 읽을 수 있는 본문이 없습니다."}

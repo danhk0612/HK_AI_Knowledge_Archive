@@ -418,6 +418,12 @@ def register(app):
             abort(403)
         if request.method == "POST":
             form = request.form
+            if form.get("action") == "question_limit":
+                value = form.get("input_limit","").strip()
+                if value and (not value.isascii() or not value.isdigit() or len(value)>10 or not 1<=int(value)<=2147483647):
+                    abort(400,"질문 입력 한도는 양의 정수로 입력하세요.")
+                g.db.execute("UPDATE analysis_control SET question_input_limit=%s",(int(value) if value else None,))
+                return redirect(url_for("admin",_anchor="question-budget"))
             if form.get("action") == "factory_reset":
                 if form.get("confirm") != "아카이브 초기화":
                     abort(400,"확인 문구를 정확히 입력하세요.")
@@ -428,11 +434,11 @@ def register(app):
                 if not g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone():
                     abort(403)
                 for table in ("telegram_group_history","room","member","service_invite","topic","message","service_consent",
-                              "ingestion_cursor","connection","ai_policy","ai_limit","ai_usage","ai_gateway"):
+                              "question_step_usage","ingestion_cursor","connection","ai_policy","ai_limit","ai_usage","ai_gateway"):
                     g.db.execute(f"DELETE FROM {table}")
                 g.db.execute("""INSERT INTO ai_gateway(gateway,enabled,key_source)
                              VALUES('openai',false,'none'),('openrouter',false,'none')""")
-                g.db.execute("UPDATE analysis_control SET ready=false,auto_resume=false")
+                g.db.execute("UPDATE analysis_control SET ready=false,auto_resume=false,question_input_limit=NULL")
                 g.db.execute("UPDATE retention SET days=NULL")
                 setup_token = secrets.token_urlsafe(32)
                 state = g.db.execute("""UPDATE installation SET complete=false,chat_mode=NULL,installer_id=NULL,
@@ -609,7 +615,7 @@ def register(app):
                 AND granted AND classid=0 AND objid=897670 AND objsubid=1
                 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) ready,
                 (SELECT last_received FROM installation) last_received,
-                (SELECT count(*) FROM attachment WHERE search_text IS NULL) pending_files""").fetchone(),
+                (SELECT count(*) FROM attachment WHERE search_text IS NULL OR refresh_text) pending_files""").fetchone(),
             source_counts=g.db.execute("""SELECT count(*) total,count(*) FILTER(WHERE s.id IS NULL) excluded
                 FROM message m JOIN connection USING(chat) LEFT JOIN ai_source s ON (s.chat,s.id)=(m.chat,m.id)
                 WHERE NOT m.deleted""").fetchone(),
@@ -618,6 +624,13 @@ def register(app):
                        count(*) FILTER (WHERE analysis_queue='requested') AS requested FROM pending_analysis""").fetchone(),
             gateways=[{"name":state["gateway"], "enabled":state["enabled"], "has_key":has_key(state),
                        "source":state["key_source"]} for state in (gateway_settings(g.db,n) for n in GATEWAYS)],
+            question_steps=g.db.execute("""WITH recent AS (
+                SELECT asked,max(id) AS last FROM question_step_usage GROUP BY asked ORDER BY last DESC LIMIT 10)
+                SELECT q.*,count(*) FILTER(WHERE status IN ('호출','호출 실패')) OVER w AS calls,
+                coalesce(sum(estimated) FILTER(WHERE status IN ('호출','호출 실패')) OVER w,0) AS total_estimate
+                FROM question_step_usage q JOIN recent USING(asked) WINDOW w AS (PARTITION BY asked)
+                ORDER BY last DESC,q.id""").fetchall(),
+            images=g.db.execute("SELECT count(*) n,coalesce(sum(reuse_count),0) reused FROM vision_result").fetchone(),
             service_link=session.pop("service_link", None),
             transfer_result=session.pop("transfer_result", None),
             policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),

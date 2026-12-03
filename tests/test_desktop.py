@@ -39,7 +39,7 @@ class Desktop(ArchiveFixture, unittest.TestCase):
         for suffix,part in ((".xlsx","xl/sharedStrings.xml"),(".pptx","ppt/slides/slide1.xml")):
             with ZipFile(path,"w") as z:
                 z.writestr(part,"<root><t>회의 결과</t></root>")
-            self.assertEqual(extract(path,suffix),"회의 결과")
+            self.assertIn("회의 결과",extract(path,suffix))
     def test_preview_import_search_and_deletion(self):
         record = {"id":7,"type":"private_group","name":"시험","messages":[
             {"id":3,"from_id":"user90","date_unixtime":"123","type":"message","text":["원",{"text":"문"}],

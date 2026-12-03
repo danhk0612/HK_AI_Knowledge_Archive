@@ -94,6 +94,15 @@
 </div></fieldset>
 <div class="actions"><button class="primary">모델 및 예산 저장</button></div></form>
 <script type="module" src="{{ url_for('static', filename='model-policy.js') }}"></script>
+<h3 id="question-budget">질문당 입력 토큰</h3>
+<form class="room-create" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">누적 입력 한도 (비우면 측정만)<input name="input_limit" type="number" min="1" max="2147483647" value="{{ analysis_control.question_input_limit or '' }}"></label>
+<button name="action" value="question_limit">입력 한도 저장</button></form>
+<p>각 호출 전 UTF-8 크기로 보수적으로 추정하며, 공급자가 더 큰 입력량을 보고하면 남은 한도에 반영합니다. 월간 USD 예산은 별도로 적용됩니다.</p>
+<p>현재 보관된 사진 분석 결과 {{ images.n }}건 · 재사용 {{ images.reused }}회</p>
+{% if question_steps %}<details class="paper"><summary>최근 질문별 단계 사용량 (최대 10건)</summary>
+<div class="table-wrap"><table><thead><tr><th>질문</th><th>시각</th><th>단계</th><th>예상 입력</th><th>보고된 입력</th><th>처리</th></tr></thead>
+<tbody>{% for s in question_steps %}{% if loop.changed(s.asked) %}<tr><th colspan="6">질문 {{ (s.asked|string)[:8] }} · {{ s.calls }}회 호출 · 예상 입력 합계 {{ s.total_estimate }}</th></tr>{% endif %}<tr><td>{{ (s.asked|string)[:8] }}</td><td>{{ s.created_at.strftime('%m.%d %H:%M') }}</td><td>{{ s.stage }}</td><td>{{ s.estimated }}</td><td>{{ s.reported if s.reported is not none else '—' }}</td><td>{{ s.status }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
 <h2>AI 미처리 자료</h2>
 <p>전체 채팅 {{ source_counts.total }}건 · AI 동의 범위 밖 {{ source_counts.excluded }}건</p>
 <p>비활성 기간의 미처리 자료 {{ backlog.held }}건 · 처리 요청 {{ backlog.requested }}건 · 확인 필요 {{ backlog.review }}건</p>
