@@ -182,7 +182,7 @@
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <h3>{{ label }}</h3>
 <div class="brand-preview"><img class="{{ 'site-logo' if kind=='logo' else 'tab-icon' }}" src="{{ brand_url(kind) }}" alt="{{ label }} 미리보기"><small>{{ '등록한 이미지' if kind in g.brand else '기본 이미지' }}</small></div>
-<label class="field">{{ label }} 파일<input type="file" name="image" accept="image/png,image/jpeg,image/webp,.ico" required><small>{{ '가로형 로고 권장 · 비율을 유지합니다.' if kind=='logo' else '정사각형 권장 · 64 × 64픽셀로 저장합니다.' }}</small></label>
+<label class="field">{{ label }} 파일<input type="file" name="image" accept="image/png,image/jpeg,image/webp,.ico" required><small>{{ '권장 크기 640 × 160픽셀 (4:1). 원본 비율로 영역 폭에 맞춰 표시합니다.' if kind=='logo' else '권장 크기 64 × 64픽셀 (1:1).' }}</small></label>
 <div class="actions"><button class="primary" name="action" value="upload">변경 적용</button>{% if kind in g.brand %}<button name="action" value="restore" formnovalidate>기본값 복원</button>{% endif %}</div>
 </form>{% endfor %}
 </details>
