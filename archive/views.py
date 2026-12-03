@@ -87,7 +87,7 @@ def register(app):
     def brand_url(kind):
         versions = getattr(g, "brand", None)
         if versions is not None and kind not in versions:
-            return url_for("static", filename=kind+".png")
+            return url_for("static", filename=kind+".png", v="hk-ai-2")
         return url_for("brand_image", kind=kind, v=(versions or {}).get(kind))
 
     @app.get("/favicon.ico", defaults={"kind":"favicon"})
