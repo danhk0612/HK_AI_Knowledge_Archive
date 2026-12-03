@@ -1,6 +1,7 @@
 import os
 
-from flask import Flask, redirect, render_template, session, url_for
+from flask import Flask, g, redirect, render_template, session, url_for
+from archive.branding import VERSIONS as BRAND_VERSIONS
 
 from werkzeug.exceptions import HTTPException
 
@@ -54,7 +55,9 @@ def index():
     with connect() as db:
         if db.execute("SELECT 1 FROM installation WHERE NOT complete AND (code_hash IS NOT NULL OR session_hash IS NOT NULL)").fetchone():
             return redirect(url_for("setup"))
-        configured = db.execute("SELECT complete AND oidc_credentials IS NOT NULL AS ready FROM installation").fetchone()["ready"]
+        state = db.execute("SELECT complete AND oidc_credentials IS NOT NULL AS ready,"+BRAND_VERSIONS+" FROM installation").fetchone()
+        configured = state["ready"]
+        g.brand = state["brand"] or {}
     return render_template(
         "index.html",
         oidc=configured or all(

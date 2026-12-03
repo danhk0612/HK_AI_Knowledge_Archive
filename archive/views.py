@@ -4,6 +4,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 import secrets
+from io import BytesIO
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache, wraps
 from itertools import groupby
@@ -26,6 +27,7 @@ from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway
 from archive.consent_files import collection_limits
 from archive.import_job import BACKGROUND_THRESHOLD, WORK_LOCK, enqueue
 from archive.search import SearchSyntax, parse_search, search_condition
+from archive.branding import LIMIT as BRAND_LIMIT, VERSIONS as BRAND_VERSIONS, read_brand
 from archive.desktop import MAX_JSON_BYTES, MAX_MEDIA_BYTES, desktop_import
 from archive.reconnect import reconnect
 from archive.commands import ALIASES, COMMANDS
@@ -81,6 +83,22 @@ def web_search_condition(text):
 
 
 def register(app):
+    @app.template_global()
+    def brand_url(kind):
+        versions = getattr(g, "brand", None)
+        if versions is not None and kind not in versions:
+            return url_for("static", filename=kind+".png")
+        return url_for("brand_image", kind=kind, v=(versions or {}).get(kind))
+
+    @app.get("/favicon.ico", defaults={"kind":"favicon"})
+    @app.get("/branding/<any(logo,favicon):kind>.png")
+    def brand_image(kind):
+        with connect() as db:
+            row = db.execute("SELECT png,revision FROM site_brand WHERE kind=%s", (kind,)).fetchone()
+        if row is None:
+            return app.send_static_file(kind+".png")
+        return send_file(BytesIO(row["png"]), mimetype="image/png", etag=row["revision"], conditional=True)
+
     @lru_cache(maxsize=1)
     def client(client_id, client_secret):
         return OAuth(app).register(
@@ -345,7 +363,9 @@ def register(app):
                         session["join_uid"] = session.pop("uid")
                         return redirect(url_for("join"))
                 g.db = db
-                g.personal = db.execute("SELECT chat_mode FROM installation").fetchone()["chat_mode"] == "personal"
+                settings = db.execute("SELECT chat_mode,"+BRAND_VERSIONS+" FROM installation").fetchone()
+                g.personal = settings["chat_mode"] == "personal"
+                g.brand = settings["brand"] or {}
                 g.actor = actor
                 response = make_response(fn(*args, **kwargs))
                 response.cache_control.no_store = True
@@ -524,7 +544,7 @@ def register(app):
                     g.db.execute("SELECT pg_advisory_xact_lock(%s)",(key,))
                 if not g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone():
                     abort(403)
-                for table in ("bot_source","desktop_import_job","telegram_group_history","room","member","service_invite","topic","message","service_consent",
+                for table in ("site_brand","bot_source","desktop_import_job","telegram_group_history","room","member","service_invite","topic","message","service_consent",
                               "question_step_usage","ingestion_cursor","connection","ai_policy","ai_limit","ai_usage","ai_gateway"):
                     g.db.execute(f"DELETE FROM {table}")
                 g.db.execute("""INSERT INTO ai_gateway(gateway,enabled,key_source)
@@ -1151,8 +1171,30 @@ def register(app):
         )
         return redirect(url_for("admin" if g.actor != request.form.get("user",type=int) or request.form["role"] == "ADMIN" else "library"))
 
+    @app.before_request
+    def limit_brand_upload():
+        if request.endpoint == "update_brand":
+            request.max_content_length = BRAND_LIMIT + 64 * 1024
+
+    @app.post("/admin/branding/<any(logo,favicon):kind>")
+    @authenticated
+    def update_brand(kind):
+        if not g.is_admin:
+            abort(403)
+        action = request.form.get("action")
+        if action == "restore":
+            g.db.execute("DELETE FROM site_brand WHERE kind=%s", (kind,))
+        elif action == "upload":
+            png = read_brand(request.files.get("image"), kind)
+            g.db.execute("""INSERT INTO site_brand(kind,png,revision) VALUES(%s,%s,%s)
+                ON CONFLICT(kind) DO UPDATE SET png=excluded.png,revision=excluded.revision""",
+                (kind,png,hashlib.sha256(png).hexdigest()))
+        else:
+            abort(400)
+        return redirect(url_for("admin", _anchor="settings-brand"))
+
     @app.after_request
     def prevent_cache(response):
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = "public, no-cache" if request.endpoint == "brand_image" else "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response

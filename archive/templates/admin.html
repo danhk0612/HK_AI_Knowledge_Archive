@@ -175,6 +175,17 @@
 {% for u in usage %}<tr><td>{{ u.period }}</td><td>{{ model_roles[u.role][0] ~ " · " if u.role in model_roles else "" }}{{ u.role }}</td><td>{{ u.gateway or '미기록' }} / {{ u.model or '미기록' }}</td><td>{{ u.tokens if u.tokens is not none else '미보고' }}</td><td>{{ u.amount }}</td><td>{{ '정산' if u.settled else '예약' }}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p>기록된 비용이 없습니다.</p>{% endif %}
 </details>
+<details class="admin-group" name="admin-section" id="settings-brand"><summary>로고·파비콘</summary>
+<p>PNG, JPEG, WebP, ICO · 파일당 최대 2 MiB, 4,194,304픽셀</p>
+{% for kind,label in [('logo','사이트 로고'),('favicon','탭 아이콘 (파비콘)')] %}
+<form class="paper editor branding-form" action="{{ url_for('update_brand',kind=kind) }}" method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<h3>{{ label }}</h3>
+<div class="brand-preview"><img class="{{ 'site-logo' if kind=='logo' else 'tab-icon' }}" src="{{ brand_url(kind) }}" alt="{{ label }} 미리보기"><small>{{ '등록한 이미지' if kind in g.brand else '기본 이미지' }}</small></div>
+<label class="field">{{ label }} 파일<input type="file" name="image" accept="image/png,image/jpeg,image/webp,.ico" required><small>{{ '가로형 로고 권장 · 비율을 유지합니다.' if kind=='logo' else '정사각형 권장 · 64 × 64픽셀로 저장합니다.' }}</small></label>
+<div class="actions"><button class="primary" name="action" value="upload">변경 적용</button>{% if kind in g.brand %}<button name="action" value="restore" formnovalidate>기본값 복원</button>{% endif %}</div>
+</form>{% endfor %}
+</details>
 <details class="admin-group" name="admin-section" id="settings-reset"><summary>초기화</summary>
 <h2>아카이브 초기화</h2>
 <details class="paper"><summary>모든 자료 삭제 및 처음부터 연결</summary>

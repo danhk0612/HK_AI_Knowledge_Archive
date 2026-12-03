@@ -21,6 +21,42 @@ from archive.views import register
 
 
 class Features(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_site_branding(self):
+        from PIL import Image
+        user=71
+        self.event(1,author=user,body="등록")
+        admit(self.db,user)
+        def upload():
+            image=BytesIO()
+            Image.new("RGB",(160,80),"red").save(image,"JPEG")
+            image.seek(0)
+            return dict(action="upload",csrf="test",image=(image,"sample.jpg"))
+        with (app.test_client() as client,patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.web.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member",return_value=False) as access):
+            with client.session_transaction() as state:
+                state.update(uid=user,csrf="test")
+            self.assertEqual(client.post("/admin/branding/logo",data=upload()).status_code,403)
+            access.return_value=True
+            self.assertEqual(client.post("/admin/branding/logo",data={"action":"restore"}).status_code,403)
+            for kind in ("logo","favicon"):
+                self.assertEqual(client.post("/admin/branding/"+kind,data=upload()).status_code,302)
+            self.assertEqual(client.post("/admin/branding/logo",data=dict(csrf="test",action="upload",
+                image=(BytesIO(b"bad"),"bad.png"))).status_code,400)
+            guest=app.test_client()
+            login=guest.get("/").get_data(as_text=True)
+            self.assertIn("/branding/logo.png?v=",login)
+            self.assertIn("/favicon.ico?v=",login)
+            for path,size in (("/branding/logo.png",(160,80)),("/favicon.ico",(64,64))):
+                res=guest.get(path)
+                self.assertEqual(res.mimetype,"image/png")
+                self.assertEqual(Image.open(BytesIO(res.data)).size,size)
+                self.assertEqual(guest.get(path,headers={"If-None-Match":res.headers["ETag"]}).status_code,304)
+            self.assertEqual(client.post("/admin/branding/logo",data=dict(csrf="test",action="restore")).status_code,302)
+            login=guest.get("/").get_data(as_text=True)
+            self.assertIn("/static/logo.png",login)
+            self.assertIn("/favicon.ico?v=",login)
+
     def test_withdraw_without_archived_message(self):
         self.db.execute("INSERT INTO attachment_consent(chat,author,command_id) VALUES(-7,77,1)")
         isolated = Flask("archive.web")
