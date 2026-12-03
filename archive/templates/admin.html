@@ -3,7 +3,7 @@
 {% block content %}
 <h1>시스템 관리</h1>
 <h2>Telegram 연결</h2><p><a href="{{ url_for('recover_connection') }}">연결 점검 · 복구 · 그룹 이전</a></p>
-<p>수신기 {{ '준비됨' if receiver_status.ready else '대기 중' }} · 마지막 수신 {{ receiver_status.last_received or '기록 없음' }} · 첨부 색인 대기 {{ receiver_status.pending_files }}건</p>
+<p>수신기 {{ '준비됨' if receiver_status.ready else '대기 중' }} · 마지막 수신 {% if receiver_status.last_received %}<time datetime="{{ receiver_status.last_received.isoformat() }}">{{ receiver_status.last_received.strftime('%Y.%m.%d %H:%M %Z') }}</time>{% else %}기록 없음{% endif %} · 첨부 색인 대기 {{ receiver_status.pending_files }}건</p>
 <details class="paper"><summary>봇·API 자격 증명 다시 연결</summary>
 <p>현재 대화와 보관 자료를 유지합니다. 그룹에서는 새 봇을 먼저 관리자로 지정하세요. 개인 대화에서는 새 봇과 대화를 시작하세요.</p>
 <form method="post" class="form-grid"><input type="hidden" name="csrf" value="{{ session.csrf }}">
@@ -20,9 +20,9 @@
 <button name="action" value="oidc_update">새 로그인 설정 검증</button></form></details>
 {% if not g.personal %}<h2>서비스 가입 초대</h2>
 <p>가입 안내 링크는 하루 동안 유효합니다. 새로 만들면 이전 안내 링크가 해제됩니다. Telegram 그룹 주소는 Telegram에서 별도로 관리합니다.</p>
-<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<form method="post" class="editor"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">기존 Telegram 그룹 초대 주소 (비우면 봇이 발급)<input type="url" name="group_url"></label>
-<button name="action" value="service_invite">가입 링크 만들기</button><button name="action" value="revoke_invite" formnovalidate>가입 링크 해제</button></form>
+<div class="actions"><button class="primary" name="action" value="service_invite">가입 링크 만들기</button><button name="action" value="revoke_invite" formnovalidate>가입 링크 해제</button></div></form>
 {% if service_link %}<label class="field">복사해서 전달할 주소<input readonly value="{{ service_link }}"></label>{% endif %}{% endif %}
 <h2>회원 역할</h2>
 <div class="table-wrap"><table><thead><tr><th>회원</th><th>역할</th></tr></thead><tbody>
@@ -52,7 +52,7 @@
 <label><input type="checkbox" name="attachments" value="yes"> 첨부 파일 포함</label>
 <button type="button" id="preview-desktop">미리보기</button><p role="status" id="desktop-summary"></p>
 <div id="desktop-confirm" hidden><p class="warning">가입 전 대화와 동의하지 않은 참여자의 메시지도 가져옵니다. 선택한 첨부와 본문은 이 아카이브를 이용하는 회원이 열람할 수 있습니다.</p>
-<label><input type="checkbox" name="confirmed" value="yes" required> 경고를 확인했습니다.</label> <button>가져오기 실행</button></div></form>
+<div class="actions"><label><input type="checkbox" name="confirmed" value="yes" required> 경고를 확인했습니다.</label> <button>가져오기 실행</button></div></div></form>
 {% set imported=session.pop('desktop_result',none) %}{% if imported %}<p role="status">{{ imported.name }} · 가져옴 {{ imported.added }}건 · 중복 {{ imported.duplicate }}건 · 제외 {{ imported.excluded }}건 · 삭제 여부 식별 불가 {{ imported.uncertain or 0 }}건 · 미지원 {{ imported.unsupported }}건 · 누락 첨부 {{ imported.missing }}건</p>{% endif %}
 <script src="{{ url_for('static', filename='desktop-import.js') }}" defer></script>
 <h2>원본 자료 보존 기간</h2><form class="room-create" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
@@ -87,7 +87,7 @@
 {% if backlog.review %}<p>첨부 파일·비전 모델 또는 요약 응답을 확인해야 하는 자료가 있습니다. 설정을 확인한 뒤 아래 버튼으로 다시 처리하세요.</p>{% endif %}
 <form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <button name="action" value="backlog_run" {% if not analysis_control.ready or not (backlog.held or backlog.review) %}disabled{% endif %}>미처리 자료 처리</button></form>
-<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<form method="post" class="editor"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label><input type="checkbox" name="auto_resume" {% if analysis_control.auto_resume %}checked{% endif %}> AI 연결이 다시 활성화되면 미처리 자료 자동 처리</label>
 <button name="action" value="backlog_options">자동 처리 설정 저장</button></form>
 <h2>비용 기록</h2>{% if usage %}<div class="table-wrap"><table><thead><tr><th>기간 (UTC)</th><th>역할</th><th>연결 / 모델</th><th>보고된 토큰 합계</th><th>금액 (USD)</th><th>상태</th></tr></thead><tbody>
@@ -96,7 +96,7 @@
 <h2>아카이브 초기화</h2>
 <details class="paper"><summary>모든 자료 삭제 및 처음부터 연결</summary>
 <p>회원·동의·원문·첨부·대화방·AI 기록과 연결 설정을 삭제합니다. 첨부 파일과 Telegram 수신 세션은 작업 프로세스가 정리합니다. 초기화 후 마법사에서 봇과 대화를 다시 선택하세요. Telegram 대화, NAS 자체 백업과 도메인 설정은 유지됩니다.</p>
-<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<form method="post" class="editor"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">확인하려면 ‘아카이브 초기화’를 입력하세요<input name="confirm" required autocomplete="off"></label>
 <button class="danger" name="action" value="factory_reset">모두 삭제하고 설치 시작</button></form></details>
 {% endblock %}

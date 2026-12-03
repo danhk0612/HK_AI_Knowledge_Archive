@@ -30,7 +30,7 @@ button.primary,.button { background:var(--accent); color:white; border-color:var
 .button { display:inline-block; padding:9px 16px; border-radius:5px; text-decoration:none }
 .button:hover,button.primary:hover { color:white; background:var(--hover) }
 .search,.room-create { display:flex; flex-wrap:wrap; align-items:end; gap:12px }
-label.field { display:grid; gap:5px; min-width:0 }
+label.field { display:grid; gap:8px; min-width:0 }
 .search>.field { flex:1 }
 .filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:16px 0 }
 .catalogue { background:var(--surface); border-block:1px solid var(--line); padding:16px }
@@ -54,16 +54,21 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere }
   .shell { display:block } aside.rail { padding:12px 16px; gap:8px; border:0; border-bottom:1px solid var(--line) }
   nav { display:flex; flex-wrap:wrap } .account { margin:0 } nav a {padding:6px 8px}
   main {padding:24px 16px} .filters {grid-template-columns:repeat(2,minmax(0,1fr))}
-  input,select,textarea {font-size:16px} .result {display:flex; flex-wrap:wrap; gap:4px 12px}
+  input,select,textarea {font-size:16px} button,.button,select,textarea,input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) {min-height:44px} .result {display:flex; flex-wrap:wrap; gap:4px 12px}
   .result>a {width:100%} .paper,.catalogue {padding:16px} .login {margin:8vh auto}
 }
+.field select { min-width:0; max-width:100% }
 .field input { width:100%; min-width:0 }
 .table-wrap { max-width:100%; overflow-x:auto; background:var(--surface) }
 table { width:100%; border-collapse:collapse; text-align:start }
 th,td { padding:9px 12px; border-bottom:1px solid var(--line); text-align:start; vertical-align:top }
 th { color:var(--muted); font-size:13px; background:var(--subtle) }
 .form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:16px }
-.actions { grid-column:1/-1 }
+.actions { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px }
+.form-grid > button { align-self:end; justify-self:start }
+.form-grid > details { min-width:0 }
+.paper + .paper { margin-top:12px }
+button:disabled { color:var(--muted); background:var(--subtle); cursor:not-allowed }
 .editor { display:grid; justify-items:start; gap:12px; max-width:800px; margin:20px 0 }
 .editor .field,.editor textarea { width:100% }
 textarea { resize:vertical }

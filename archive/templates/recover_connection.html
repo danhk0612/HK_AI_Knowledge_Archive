@@ -6,9 +6,9 @@
 <form method="post" class="paper form-grid">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <details><summary>봇 자격 증명도 교체할 때</summary>
-<label class="field">봇 토큰<input type="password" name="token" autocomplete="new-password"></label>
+<div class="editor"><label class="field">봇 토큰<input type="password" name="token" autocomplete="new-password"></label>
 <label class="field">Telegram API ID<input type="number" min="1" name="api_id"></label>
-<label class="field">Telegram API 해시<input type="password" name="api_hash" autocomplete="new-password"></label></details>
+<label class="field">Telegram API 해시<input type="password" name="api_hash" autocomplete="new-password"></label></div></details>
 <button class="primary">연결 확인하고 복구</button></form>
 {% if group %}
 <h2>다른 비공개 그룹으로 이전</h2>

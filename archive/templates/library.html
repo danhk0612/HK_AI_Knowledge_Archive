@@ -25,7 +25,7 @@
 </section>
 {% include "list_pages.html" %}
 {% if rows %}<details class="paper"><summary>선택한 자료 주제 변경</summary>
-<form id="organize" method="post" action="{{ url_for('topics') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<form class="editor" id="organize" method="post" action="{{ url_for('topics') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 {% if topics %}<label class="field">이동할 주제<select name="topic">{% for t in topics %}<option value="{{ t.id }}">{{ t.name }} (#{{ t.id }})</option>{% endfor %}</select></label>
 <button name="action" value="move">선택 자료 이동</button>{% endif %}
 <label class="field">새 주제 이름<input name="name"></label><button name="action" value="split">선택 자료를 새 주제로 분리</button></form></details>{% endif %}
