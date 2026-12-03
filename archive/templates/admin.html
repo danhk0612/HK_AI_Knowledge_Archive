@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}시스템 관리 · 지식 아카이브{% endblock %}
+{% block title %}시스템 관리 · {{ site_name }}{% endblock %}
 {% block content %}
 <h1>시스템 관리</h1>
 <details class="admin-group" name="admin-section" id="settings-telegram"><summary>Telegram 연결·수집</summary>
@@ -175,7 +175,10 @@
 {% for u in usage %}<tr><td>{{ u.period }}</td><td>{{ model_roles[u.role][0] ~ " · " if u.role in model_roles else "" }}{{ u.role }}</td><td>{{ u.gateway or '미기록' }} / {{ u.model or '미기록' }}</td><td>{{ u.tokens if u.tokens is not none else '미보고' }}</td><td>{{ u.amount }}</td><td>{{ '정산' if u.settled else '예약' }}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p>기록된 비용이 없습니다.</p>{% endif %}
 </details>
-<details class="admin-group" name="admin-section" id="settings-brand"><summary>로고·파비콘</summary>
+<details class="admin-group" name="admin-section" id="settings-brand"><summary>사이트 이름·로고·파비콘</summary>
+<form method="post" class="paper editor"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">사이트 이름<input name="site_name" maxlength="80" value="{{ g.site_name or '' }}" placeholder="HK AI 아카이브"><small>최대 80자. 비워서 저장하면 기본 이름으로 돌아갑니다.</small></label>
+<button class="primary" name="action" value="site_name">이름 저장</button></form>
 <p>PNG, JPEG, WebP, ICO · 파일당 최대 2 MiB, 4,194,304픽셀</p>
 {% for kind,label in [('logo','사이트 로고'),('favicon','탭 아이콘 (파비콘)')] %}
 <form class="paper editor branding-form" action="{{ url_for('update_brand',kind=kind) }}" method="post" enctype="multipart/form-data">

@@ -1,0 +1,6 @@
+{% if g.site_name and 'logo' not in g.brand %}
+<span class="named-brand"><img src="{{ url_for('static',filename='favicon.png') }}" width="32" height="32" alt="">{{ site_name }}</span>
+{% else %}
+<img class="site-logo" src="{{ brand_url('logo') }}" alt="{{ '' if g.site_name else site_name }}">
+{% if g.site_name %}<span class="brand-name">{{ site_name }}</span>{% endif %}
+{% endif %}

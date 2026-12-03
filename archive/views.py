@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache, wraps
 from itertools import groupby
 
+from psycopg import Error as DatabaseError
 from authlib.integrations.flask_client import OAuth
 from flask import (
     abort,
@@ -83,6 +84,18 @@ def web_search_condition(text):
 
 
 def register(app):
+    @app.context_processor
+    def site_identity():
+        if not hasattr(g, "site_name"):
+            try:
+                with connect() as db:
+                    state = db.execute("SELECT site_name,"+BRAND_VERSIONS+" FROM installation").fetchone()
+                g.site_name = state["site_name"]
+                g.brand = state["brand"] or {}
+            except DatabaseError:
+                g.site_name = None
+        return {"site_name": g.site_name or "HK AI 아카이브"}
+
     @app.template_global()
     def brand_url(kind):
         versions = getattr(g, "brand", None)
@@ -363,8 +376,9 @@ def register(app):
                         session["join_uid"] = session.pop("uid")
                         return redirect(url_for("join"))
                 g.db = db
-                settings = db.execute("SELECT chat_mode,"+BRAND_VERSIONS+" FROM installation").fetchone()
+                settings = db.execute("SELECT chat_mode,site_name,"+BRAND_VERSIONS+" FROM installation").fetchone()
                 g.personal = settings["chat_mode"] == "personal"
+                g.site_name = settings["site_name"]
                 g.brand = settings["brand"] or {}
                 g.actor = actor
                 response = make_response(fn(*args, **kwargs))
@@ -468,6 +482,12 @@ def register(app):
             abort(403)
         if request.method == "POST":
             form = request.form
+            if form.get("action") == "site_name":
+                name = form.get("site_name","").strip()
+                if len(name)>80 or any(not ch.isprintable() for ch in name):
+                    abort(400,"사이트 이름은 한 줄로 80자 이내로 입력하세요.")
+                g.db.execute("UPDATE installation SET site_name=%s",(name or None,))
+                return redirect(url_for("admin", _anchor="settings-brand"))
             if form.get("action") in ("bot_source_add","bot_source_policy","bot_source_remove"):
                 action = form["action"]
                 author = form.get("author",type=int)
@@ -552,7 +572,7 @@ def register(app):
                 g.db.execute("UPDATE analysis_control SET ready=false,auto_resume=false,question_input_limit=NULL")
                 g.db.execute("UPDATE retention SET days=NULL")
                 setup_token = secrets.token_urlsafe(32)
-                state = g.db.execute("""UPDATE installation SET complete=false,chat_mode=NULL,installer_id=NULL,
+                state = g.db.execute("""UPDATE installation SET complete=false,site_name=NULL,chat_mode=NULL,installer_id=NULL,
                     selected_chat=NULL,telegram_credentials=NULL,oidc_credentials=NULL,pending_oidc=NULL,
                     text_kib=NULL,file_mib=NULL,extensions=DEFAULT,cleanup_extensions=DEFAULT,
                     last_received=NULL,previous_group=NULL,code_hash=NULL,session_hash=%s,challenge=NULL,challenge_until=NULL,bot_username=NULL,

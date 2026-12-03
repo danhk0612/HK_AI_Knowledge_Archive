@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}원문 #{{ row.id }} · 지식 아카이브{% endblock %}
+{% block title %}원문 #{{ row.id }} · {{ site_name }}{% endblock %}
 {% block content %}
 <a href="{{ url_for('library') }}">자료실</a>
 <h1>원문 #{{ row.id }}</h1>

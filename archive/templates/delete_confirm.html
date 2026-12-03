@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}삭제 대상 확인 · 지식 아카이브{% endblock %}
+{% block title %}삭제 대상 확인 · {{ site_name }}{% endblock %}
 {% block content %}<h1>{{ label }} 삭제 확인</h1>
 <p>삭제 대상은 <strong>{{ label }} {{ count }}건</strong>입니다. Telegram 대화에는 영향을 주지 않습니다.</p>
 {% if files %}<p>선택한 파일과 관련 분석을 삭제합니다. 채팅 본문·캡션은 유지합니다.</p>

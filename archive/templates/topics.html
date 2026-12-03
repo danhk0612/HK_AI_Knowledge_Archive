@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}주제 관리 · 지식 아카이브{% endblock %}
+{% block title %}주제 관리 · {{ site_name }}{% endblock %}
 {% block content %}
 <h1>주제 관리</h1>
 <form method="post" class="room-create"><input type="hidden" name="csrf" value="{{ session.csrf }}">

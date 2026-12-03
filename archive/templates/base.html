@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{% block title %}HK AI 아카이브{% endblock %}</title>
+<title>{% block title %}{{ site_name }}{% endblock %}</title>
 <link rel="icon" type="image/png" href="{{ brand_url('favicon') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='archive.css') }}">
 </head>
@@ -10,7 +10,7 @@
 <a class="skip" href="#main">본문으로 이동</a>
 <div class="shell">
 <aside class="rail">
-<a class="brand" href="{{ url_for('index') }}"><img class="site-logo" src="{{ brand_url('logo') }}" alt="HK AI 아카이브 · 대화 자동 저장"></a>
+<a class="brand" href="{{ url_for('index') }}">{% include "site_identity.html" %}</a>
 {% if session.uid %}<nav aria-label="주 메뉴">
 {% for endpoint,label in [('timeline','전체 채팅'),('library','자료실'),('topics','주제 관리'),('ask','AI 질문'),('telegram_guide','Telegram 사용법')] %}
 <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>

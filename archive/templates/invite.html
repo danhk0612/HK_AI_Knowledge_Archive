@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}가입 초대 · 지식 아카이브{% endblock %}
-{% block content %}<h1>지식 아카이브 가입 초대</h1>
+{% block title %}가입 초대 · {{ site_name }}{% endblock %}
+{% block content %}<h1>{{ site_name }} 가입 초대</h1>
 <ol><li><a href="{{ group_url }}" rel="noreferrer">Telegram 그룹에 참여</a>하세요.</li>
 <li>같은 계정으로 <a href="{{ url_for('login') }}">Telegram 로그인</a> 후 자료 수집과 AI 처리에 동의하세요.</li>
 <li>그룹에 첫 메시지를 보내고 가입 화면에서 확인하세요.</li></ol>{% endblock %}

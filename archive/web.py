@@ -55,8 +55,9 @@ def index():
     with connect() as db:
         if db.execute("SELECT 1 FROM installation WHERE NOT complete AND (code_hash IS NOT NULL OR session_hash IS NOT NULL)").fetchone():
             return redirect(url_for("setup"))
-        state = db.execute("SELECT complete AND oidc_credentials IS NOT NULL AS ready,"+BRAND_VERSIONS+" FROM installation").fetchone()
+        state = db.execute("SELECT complete AND oidc_credentials IS NOT NULL AS ready,site_name,"+BRAND_VERSIONS+" FROM installation").fetchone()
         configured = state["ready"]
+        g.site_name = state["site_name"]
         g.brand = state["brand"] or {}
     return render_template(
         "index.html",

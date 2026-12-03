@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ item.name }} · 대화방{% endblock %}
+{% block title %}{{ item.name }} · 대화방 · {{ site_name }}{% endblock %}
 {% block content %}
 <h1>{{ item.name }}</h1><p class="meta">{{ '그룹 대화방' if item.shared else '개인 대화방' }}</p>
 <section class="catalogue" aria-label="대화 기록">

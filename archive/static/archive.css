@@ -17,6 +17,9 @@ a:hover { color:var(--hover) }
 aside.rail { padding:32px 16px; border-right:1px solid var(--line); background:var(--subtle); display:flex; flex-direction:column; gap:32px }
 .brand { font-size:18px; font-weight:650; margin:0 10px; color:var(--fg); text-decoration:none }
 .site-logo { display:block; width:100%; height:auto }
+.named-brand { display:flex; align-items:center; gap:8px; overflow-wrap:anywhere }
+.named-brand img { flex:none }
+.brand-name { display:block; margin-top:8px; overflow-wrap:anywhere }
 .brand-preview .site-logo { width:min(100%,192px) }
 .brand-preview { display:flex; align-items:center; flex-wrap:wrap; gap:16px }
 .tab-icon { width:32px; height:32px; object-fit:contain }

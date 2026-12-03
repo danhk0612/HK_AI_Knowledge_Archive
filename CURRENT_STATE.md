@@ -125,3 +125,4 @@ NAS 격리 PostgreSQL과 외부 네트워크가 차단된 새 이미지에서 �
 - 전체 채팅·자료실·Telegram 검색에서 공백(모두 포함), 큰따옴표(구문), 대문자 OR(어느 한 조건), 앞의 빼기 기호(제외)를 조합한다. 메시지 본문과 첨부에서 각각 다른 조건을 충족할 수 있다. 격리 시험 `test_features.Features.test_search_operators`와 `test_commands.Commands.test_overview_scope_and_change_during_generation`으로 검색 결과와 AI 추가 답변의 자료 범위를 확인한다.
 - 그룹 회원 확인은 웹 처리 스레드별로 Telegram HTTPS 연결을 재사용한다. 호출마다 현재 봇 설정과 회원 상태를 확인한다. 격리 시험 `test_features.Features.test_departed_member_session`으로 같은 연결용 세션에서 연속 6회 조회, 탈퇴·추방 직후 403 및 확인 실패 시 503 응답을 검증한다.
 - 시스템 관리의 로고·파비콘에서 기본 이미지 두 개를 개별 교체·복원한다. 등록 이미지는 PNG로 변환해 DB에 저장하고, 전체 초기화 때 기본값으로 복원한다. 격리 시험은 `test_features.Features.test_site_branding`으로 실행한다.
+- 관리자는 시스템 관리의 사이트 이름·로고·파비콘에서 표시 이름을 저장한다. 빈 값은 기본 이름으로 복원하며 로그인·공개 안내·회원 화면 제목에 같은 이름을 사용한다.

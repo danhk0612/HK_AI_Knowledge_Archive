@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}회원 가입 · 지식 아카이브{% endblock %}
+{% block title %}회원 가입 · {{ site_name }}{% endblock %}
 {% block content %}
 <h1>{{ '첫 자료 작성' if agreed else '회원 가입' }}</h1>
 {% if agreed %}

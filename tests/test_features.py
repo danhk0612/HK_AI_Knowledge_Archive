@@ -56,6 +56,18 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             login=guest.get("/").get_data(as_text=True)
             self.assertIn("/static/logo.png",login)
             self.assertIn("/favicon.ico?v=",login)
+            form=dict(csrf="test",action="site_name",site_name="  현장 <기록>  ")
+            self.assertEqual(client.post("/admin",data=form).status_code,302)
+            for view,path in ((guest,"/"),(client,"/telegram-guide"),(guest,"/timeline")):
+                html=view.get(path).get_data(as_text=True)
+                self.assertIn("현장 &lt;기록&gt;</title>",html)
+                self.assertIn("named-brand",html)
+            self.assertEqual(client.post("/admin",data=dict(form,site_name="가"*81)).status_code,400)
+            self.db.execute("UPDATE member SET admin=false WHERE id=%s",(user,))
+            self.assertEqual(client.post("/admin",data=dict(form,site_name="")).status_code,403)
+            self.db.execute("UPDATE member SET admin=true WHERE id=%s",(user,))
+            self.assertEqual(client.post("/admin",data=dict(form,site_name=" ")).status_code,302)
+            self.assertIn("<title>HK AI 아카이브</title>",guest.get("/").get_data(as_text=True))
 
     def test_withdraw_without_archived_message(self):
         self.db.execute("INSERT INTO attachment_consent(chat,author,command_id) VALUES(-7,77,1)")

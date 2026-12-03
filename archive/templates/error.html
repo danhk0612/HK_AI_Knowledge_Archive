@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ title }} · 지식 아카이브{% endblock %}
+{% block title %}{{ title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <h1>{{ title }}</h1><p class="meta">오류 코드 {{ code }}</p>
 {% if detail %}<p>{{ detail }}</p>{% endif %}
