@@ -12,6 +12,41 @@ from archive.lifecycle import reconcile
 
 
 class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_bot_source_lifecycle(self):
+        from archive.access import eligible
+        self.db.execute("INSERT INTO bot_source VALUES(-7,42,'notify',to_timestamp(10),false)")
+        msg={"chat_id":-7,"id":4,"date":9,"sender_id":{"user_id":42},
+             "content":{"@type":"messageText","text":{"text":"/help"}}}
+        send=Mock()
+        def deliver():
+            receive_event(self.db,{"@type":"updateNewMessage","message":msg},-7,send)
+        deliver()
+        self.assertIsNone(self.db.execute("SELECT 1 FROM message").fetchone())
+        msg["date"]=10
+        deliver()
+        send.assert_not_called()
+        self.assertIsNone(eligible(self.db,42))
+        self.assertIsNone(self.db.execute("SELECT 1 FROM ai_source").fetchone())
+        self.assertEqual(self.db.execute("SELECT body,bot_source FROM message").fetchone(),dict(body="/help",bot_source=True))
+        msg["content"]["text"]["text"]="/ask edited"
+        receive_event(self.db,dict(msg,**{"@type":"message","@extra":"getMessage"}),-7,send)
+        self.assertEqual(self.db.execute("SELECT body FROM message").fetchone()["body"],"/ask edited")
+        msg.update(id=5,content={"@type":"messageDocument","document":{"file_name":"notice.txt","document":{"id":8}}})
+        with patch("archive.consent_files.requests.post") as api,patch.dict("os.environ",TELEGRAM_BOT_TOKEN="fixture"):
+            api.return_value.status_code=200
+            api.return_value.json.return_value={"result":{"id":-7}}
+            deliver()
+        self.assertEqual(send.call_args.args,("downloadFile",))
+        path=self.root/"notice"
+        path.write_bytes(b"notice")
+        self.assertTrue(finish_file(self.db,{"@extra":send.call_args.kwargs["@extra"],"id":8,
+            "local":{"is_downloading_completed":True,"path":str(path)}},send,root=self.root))
+        self.db.execute("UPDATE bot_source SET allow_ai=true")
+        self.assertEqual(self.db.execute("SELECT count(*) n FROM ai_source").fetchone()["n"],2)
+        receive_event(self.db,{"@type":"updateDeleteMessages","chat_id":-7,"message_ids":[4],
+                               "is_permanent":True,"from_cache":False},-7,send)
+        self.assertEqual(self.db.execute("SELECT id FROM ai_source").fetchall(),[{"id":5}])
+
     def test_live_collection_limits(self):
         self.db.execute("UPDATE installation SET text_kib=1, file_mib=1, extensions=ARRAY['pdf']")
         self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(1))")

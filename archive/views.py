@@ -440,6 +440,48 @@ def register(app):
             abort(403)
         if request.method == "POST":
             form = request.form
+            if form.get("action") in ("bot_source_add","bot_source_policy","bot_source_remove"):
+                action = form["action"]
+                author = form.get("author",type=int)
+                state = g.db.execute("SELECT telegram_credentials FROM installation FOR UPDATE").fetchone()
+                current = g.db.execute("SELECT chat FROM connection").fetchone()
+                if not current or current["chat"]>=0 or not author or not 0<author<2**53:
+                    abort(400,"그룹에 참여한 봇의 숫자 ID를 입력하세요.")
+                chat = current["chat"] if action=="bot_source_add" else form.get("chat",type=int)
+                ai = form.get("allow_ai")=="on"
+                if action=="bot_source_add":
+                    token = (unseal(state["telegram_credentials"])["token"] if state["telegram_credentials"]
+                             else os.getenv("TELEGRAM_BOT_TOKEN",""))
+                    if not token or str(author)==token.partition(":")[0]:
+                        abort(400,"다른 봇의 숫자 ID와 아카이브 봇 연결 상태를 확인하세요.")
+                    member = telegram(token,"getChatMember",chat_id=chat,user_id=author)
+                    user = member.get("user",{})
+                    if (user.get("id")!=author or user.get("is_bot") is not True or not
+                        (member.get("status") in ("member","administrator") or
+                         (member.get("status")=="restricted" and member.get("is_member") is True))):
+                        abort(400,"연결된 그룹에 참여 중인 봇만 등록할 수 있습니다.")
+                    name = user.get("username") or user.get("first_name") or str(author)
+                    if not g.db.execute("""INSERT INTO bot_source(chat,author,name,allow_ai) VALUES(%s,%s,%s,%s)
+                                          ON CONFLICT DO NOTHING""",(chat,author,name,ai)).rowcount:
+                        abort(409,"이미 등록된 봇입니다.")
+                else:
+                    g.db.execute("SELECT pg_advisory_xact_lock(%s)",(ANALYSIS_LOCK,))
+                    g.db.execute("SELECT pg_advisory_xact_lock(%s)",(LOCK,))
+                    old = g.db.execute("SELECT allow_ai FROM bot_source WHERE chat=%s AND author=%s",(chat,author)).fetchone()
+                    if not old:
+                        abort(404)
+                    if action=="bot_source_remove":
+                        g.db.execute("DELETE FROM bot_source WHERE chat=%s AND author=%s",(chat,author))
+                    else:
+                        g.db.execute("UPDATE bot_source SET allow_ai=%s WHERE chat=%s AND author=%s",(ai,chat,author))
+                    if old["allow_ai"] and (not ai or action=="bot_source_remove"):
+                        ids = [r["id"] for r in g.db.execute("""SELECT id FROM message WHERE chat=%s AND origin_chat=%s
+                            AND bot_source AND author=%s AND NOT deleted""",(current["chat"],chat,author))]
+                        if ids:
+                            invalidate_sources(g.db,current["chat"],ids,False)
+                            g.db.execute("""DELETE FROM vision_result v USING attachment a WHERE v.object_key=a.object_key
+                                            AND a.chat=%s AND a.id=ANY(%s)""",(current["chat"],ids))
+                return redirect(url_for("admin",_anchor="bot-sources"))
             if form.get("action") == "cleanup_extensions":
                 g.db.execute("UPDATE installation SET cleanup_extensions=%s",(parse_extensions(form["extensions"]),))
                 return redirect(url_for("admin",_anchor="data-cleanup"))
@@ -469,7 +511,7 @@ def register(app):
                     g.db.execute("SELECT pg_advisory_xact_lock(%s)",(key,))
                 if not g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone():
                     abort(403)
-                for table in ("desktop_import_job","telegram_group_history","room","member","service_invite","topic","message","service_consent",
+                for table in ("bot_source","desktop_import_job","telegram_group_history","room","member","service_invite","topic","message","service_consent",
                               "question_step_usage","ingestion_cursor","connection","ai_policy","ai_limit","ai_usage","ai_gateway"):
                     g.db.execute(f"DELETE FROM {table}")
                 g.db.execute("""INSERT INTO ai_gateway(gateway,enabled,key_source)
@@ -661,6 +703,7 @@ def register(app):
             desktop_json_mib=MAX_JSON_BYTES // 1024**2, desktop_media_gib=MAX_MEDIA_BYTES // 1024**3,
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
             outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
+            bot_sources=g.db.execute("SELECT b.*,c.chat AS current_chat FROM bot_source b CROSS JOIN connection c ORDER BY b.name,b.chat").fetchall(),
             cleanup_extensions=g.db.execute("SELECT cleanup_extensions FROM installation").fetchone()["cleanup_extensions"],
             file_types=[r["ext"] for r in g.db.execute(
                 "SELECT DISTINCT "+FILE_EXTENSION+" ext FROM attachment a JOIN connection USING(chat) ORDER BY ext")],
@@ -749,7 +792,7 @@ def register(app):
                 ELSE '분석 대상 · 정기 처리 대기' END
                 FROM ai_source s LEFT JOIN daily_result d USING(chat,id)
                 LEFT JOIN classification c USING(chat,id) WHERE (s.chat,s.id)=(m.chat,m.id)),
-                '대상 제외 · 동의 범위 밖') analysis_status,
+                CASE WHEN m.bot_source THEN '대상 제외 · 봇 설정' ELSE '대상 제외 · 동의 범위 밖' END) analysis_status,
             ARRAY(SELECT filename FROM attachment a WHERE (a.chat,a.id)=(m.chat,m.id) ORDER BY filename) files"""
             +source+" ORDER BY "+order[sort]+" LIMIT %s OFFSET %s",[*params,size,(page-1)*size]).fetchall()
         authors = g.db.execute("""SELECT m.author,coalesce(p.name,max(m.metadata->>'sender')) name FROM message m JOIN connection USING(chat)

@@ -9,7 +9,7 @@ def eligible(db, user_id):
     return db.execute(
         """SELECT chat, member.admin FROM message JOIN connection USING(chat)
         LEFT JOIN member ON member.id=message.author
-        WHERE author=%s AND NOT deleted AND NOT desktop LIMIT 1""",
+        WHERE author=%s AND NOT deleted AND NOT desktop AND NOT bot_source LIMIT 1""",
         (user_id,),
     ).fetchone()
 

@@ -352,6 +352,27 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertEqual(client.post("/logout",data={"csrf":"fixture"}).status_code,302)
             self.assertEqual(client.get("/library").status_code,401)
 
+    def test_admin_bot_registration(self):
+        self.db.execute("INSERT INTO member VALUES(71,true)")
+        client=app.test_client()
+        with client.session_transaction() as session:
+            session.update(uid=71,csrf="test")
+        form=dict(csrf="test",action="bot_source_add",author="42")
+        with (patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member",return_value=True),
+              patch.dict("os.environ",TELEGRAM_BOT_TOKEN="11:fixture"),patch("archive.views.telegram") as api):
+            user={"id":42,"is_bot":False,"username":"notice"}
+            api.return_value={"status":"member","user":user}
+            self.assertEqual(client.post("/admin",data=form).status_code,400)
+            user["is_bot"]=True
+            self.assertEqual(client.post("/admin",data=form).status_code,302)
+            self.assertFalse(self.db.execute("SELECT allow_ai FROM bot_source").fetchone()["allow_ai"])
+            self.assertIn("notice",client.get("/admin").get_data(as_text=True))
+            self.assertEqual(client.post("/admin",data=dict(form,action="bot_source_policy",chat=-7,allow_ai="on")).status_code,302)
+            self.assertTrue(self.db.execute("SELECT allow_ai FROM bot_source").fetchone()["allow_ai"])
+            self.assertEqual(client.post("/admin",data=dict(form,action="bot_source_remove",chat=-7)).status_code,302)
+            self.assertIsNone(self.db.execute("SELECT 1 FROM bot_source").fetchone())
+
     def test_all_chats_list(self):
         for mid,kind in ((1,"text"),(2,"document"),(3,"text")):
             apply(self.db,-7,mid,1,author=71,body="회의록",kind=kind,sent_at=f"2026-11-0{mid}")

@@ -10,7 +10,7 @@ from pathlib import Path
 import requests
 import tdjson
 
-from archive.consent import receive_event
+from archive.consent import receive_event, telegram_human_member
 from archive.commands import ALIASES, COMMANDS, parse_command
 from archive.db import RECEIVER_LOCK, connect
 from archive.credentials import telegram_settings
@@ -130,7 +130,7 @@ def listen(chat, token, api_id, api_hash,revision,guard,offset=0):
                     return
                 params["message_id"]=mid-offset
             send(method,**params)
-        receive_event(db,upgraded_event(event,chat,offset) if offset else event,chat,archive_send)
+        receive_event(db,upgraded_event(event,chat,offset) if offset else event,chat,archive_send,human_command=telegram_human_member)
 
     closing = False
     def close(*_):
@@ -212,7 +212,7 @@ def listen(chat, token, api_id, api_hash,revision,guard,offset=0):
                 for update in pending:
                     deliver(db,update)
                 for row in db.execute(
-                    "SELECT id FROM ai_source WHERE chat=%s AND file_status='unavailable'", (chat,)
+                    "SELECT id FROM receiver_source WHERE chat=%s AND file_status='unavailable'", (chat,)
                 ):
                     mid=row["id"]
                     if offset < mid < offset+MESSAGE_RANGE:

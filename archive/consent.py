@@ -31,6 +31,8 @@ def telegram_human_member(chat, author):
 
 
 def consented_source(db, msg):
+    if msg.get("archive_bot_name"):
+        return True
     return db.execute("""SELECT 1 FROM service_consent WHERE chat=%s AND author=%s
                          AND group_accepted IS NOT NULL AND terms_version=1 AND greatest(accepted_at,group_accepted)<=to_timestamp(%s)""",
                       (msg["chat_id"],msg["sender_id"].get("user_id"),msg["date"])).fetchone()
@@ -46,7 +48,8 @@ def group_text(db, msg, *, new, human_member=telegram_human_member):
         return False
     body = content["text"]["text"]
     command,mention,arg = parse_command(body)
-    if command in ("consent","consent_files"):
+    bot = bool(msg.get("archive_bot_name"))
+    if not bot and command in ("consent","consent_files"):
         if arg:
             return False
         if mention:
@@ -65,7 +68,7 @@ def group_text(db, msg, *, new, human_member=telegram_human_member):
         )
         return False
     db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
-    if not db.execute(
+    if not bot and not db.execute(
         "SELECT 1 FROM collection_consent WHERE chat=%s AND author=%s AND command_id<%s",
         (chat, author, mid),
     ).fetchone():
@@ -83,7 +86,7 @@ def group_text(db, msg, *, new, human_member=telegram_human_member):
             return False
         version = max(version, row["version"] + 1)
     return apply(db, chat, mid, version,
-                 author=author, sent_at=datetime.fromtimestamp(msg["date"], UTC), body=body, metadata=metadata)
+                 author=author, sent_at=datetime.fromtimestamp(msg["date"], UTC), body=body, metadata=metadata, bot_source=bot)
 
 
 def remove_group_message(db, chat, mid):
@@ -114,27 +117,40 @@ def structured(db,msg,new):
         version = max(version,old["version"]+1)
     return apply(db,chat,mid,version,author=msg["sender_id"]["user_id"],
                  sent_at=datetime.fromtimestamp(msg["date"],UTC),kind=kind,
-                 body="위치 공유" if kind=="location" else "연락처 공유",metadata=metadata)
+                 body="위치 공유" if kind=="location" else "연락처 공유",metadata=metadata,bot_source=bool(msg.get("archive_bot_name")))
 
 
-def receive_event(db, event, chat, send):
+def receive_event(db, event, chat, send, *, human_command=None):
     """Consume events for the selected group from the authenticated TDLib client."""
     kind = event["@type"]
     extra = event.get("@extra")
+    msg = event.get("message") if kind == "updateNewMessage" else event if kind == "message" else None
+    bot = None
+    if msg and msg.get("chat_id")==chat and chat<0 and msg.get("sender_id",{}).get("user_id"):
+        bot = db.execute("""SELECT name,since<=to_timestamp(%s) allowed FROM bot_source
+                            WHERE chat=%s AND author=%s FOR SHARE""",
+                         (msg["date"],chat,msg["sender_id"]["user_id"])).fetchone()
+        if bot:
+            if not bot["allowed"]:
+                return
+            msg = dict(msg,archive_bot_name=bot["name"])
+            if kind == "message":
+                event = msg
     if kind == "ok" and isinstance(extra, dict) and extra.get("retry_file_chat") == chat:
-        if db.execute("""SELECT 1 FROM ai_source WHERE chat=%s AND id=%s AND version=%s
+        if db.execute("""SELECT 1 FROM receiver_source WHERE chat=%s AND id=%s AND version=%s
                          AND NOT deleted AND file_status='unavailable'""",
                       (chat, extra["mid"], extra["version"])).fetchone():
             send("getMessage", chat_id=chat, message_id=extra["mid"])
     elif kind == "file" and isinstance(extra, dict) and extra.get("archive_chat") == chat:
         finish_file(db, event, send)
     elif kind == "updateNewMessage":
-        msg = event["message"]
         if msg["chat_id"] == chat:
             db.execute("UPDATE installation SET last_received=clock_timestamp()")
             if msg["content"]["@type"] == "messageText":
-                command = parse_command(msg["content"]["text"]["text"])[0]
+                command = "" if bot else parse_command(msg["content"]["text"]["text"])[0]
                 if command and (not eligible_source(msg) or msg.get("edit_date")):
+                    return
+                if command and human_command and not human_command(chat,msg["sender_id"]["user_id"]):
                     return
                 if command and handle_command(db,msg,send):
                     return
@@ -148,12 +164,12 @@ def receive_event(db, event, chat, send):
                     queue_file(db, msg, send, new=True)
     elif kind == "updateMessageContent" and event["chat_id"] == chat:
         mid = event["message_id"]
-        if db.execute("SELECT 1 FROM ai_source WHERE chat=%s AND id=%s",(chat,mid)).fetchone():
+        if db.execute("SELECT 1 FROM receiver_source WHERE chat=%s AND id=%s",(chat,mid)).fetchone():
             send("getMessage", chat_id=chat, message_id=mid)
         else:
             remove_group_message(db, chat, mid)
     elif kind == "message" and event.get("@extra") == "getMessage" and event["chat_id"] == chat:
-        if not db.execute("SELECT 1 FROM ai_source WHERE chat=%s AND id=%s",(chat,event["id"])).fetchone():
+        if not db.execute("SELECT 1 FROM receiver_source WHERE chat=%s AND id=%s",(chat,event["id"])).fetchone():
             return
         if not consented_source(db,event):
             remove_group_message(db, chat, event["id"])
@@ -162,9 +178,9 @@ def receive_event(db, event, chat, send):
                 structured(db,event,False)
             elif not queue_file(db, event, send, new=False):
                 remove_group_message(db, chat, event["id"])
-        elif not eligible_source(event) or parse_command(event["content"]["text"]["text"])[0] not in ("","ask"):
+        elif not eligible_source(event) or (not bot and parse_command(event["content"]["text"]["text"])[0] not in ("","ask")):
             remove_group_message(db, chat, event["id"])
-        elif db.execute(
+        elif bot or db.execute(
             "SELECT 1 FROM collection_consent WHERE chat=%s AND author=%s AND command_id<%s",
             (chat, event["sender_id"].get("user_id"), event["id"]),
         ).fetchone():

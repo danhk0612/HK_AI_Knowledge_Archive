@@ -24,7 +24,7 @@ def forum_topic_id(msg):
 
 
 def source_metadata(msg):
-    metadata = {}
+    metadata = {"sender":msg["archive_bot_name"]} if msg.get("archive_bot_name") else {}
     topic = forum_topic_id(msg)
     if topic:
         metadata["message_thread_id"] = topic
@@ -97,7 +97,8 @@ def queue_file(db, msg, send, *, new, check_group=group_allows_files):
         return False
     chat, mid = msg["chat_id"], msg["id"]
     author = msg["sender_id"]["user_id"]
-    if not db.execute(
+    bot = bool(msg.get("archive_bot_name"))
+    if not bot and not db.execute(
         "SELECT 1 FROM attachment_consent WHERE chat=%s AND author=%s AND command_id<%s",
         (chat, author, mid),
     ).fetchone():
@@ -119,7 +120,7 @@ def queue_file(db, msg, send, *, new, check_group=group_allows_files):
     version = max(msg["date"], msg.get("edit_date", 0), row["version"] + 1 if row else 0)
     if not apply(db, chat, mid, version, author=author,
                  sent_at=datetime.fromtimestamp(msg["date"], UTC), kind=kind,
-                 body=caption if allowed else "",
+                 body=caption if allowed else "", bot_source=bot,
                  metadata=source_metadata(msg) if allowed else None):
         return False
     db.execute("UPDATE message SET file_status='unavailable' WHERE chat=%s AND id=%s", (chat, mid))
@@ -140,9 +141,10 @@ def finish_file(db, event, send, *, root=FILES):
         db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
         chat, mid = extra["archive_chat"], extra["mid"]
         row = db.execute(
-            """SELECT m.* FROM ai_source m JOIN attachment_consent c USING(chat,author)
-               WHERE m.chat=%s AND m.id=%s AND m.version=%s AND NOT deleted
-               AND m.id>c.command_id AND file_status='unavailable'""",
+            """SELECT m.*,original.bot_source FROM receiver_source m JOIN message original USING(chat,id)
+               WHERE m.chat=%s AND m.id=%s AND m.version=%s AND NOT m.deleted
+               AND (original.bot_source OR EXISTS(SELECT 1 FROM attachment_consent c WHERE c.chat=m.chat
+                   AND c.author=m.author AND m.id>c.command_id)) AND m.file_status='unavailable'""",
             (chat, mid, extra["version"]),
         ).fetchone()
         if not row:
@@ -155,7 +157,7 @@ def finish_file(db, event, send, *, root=FILES):
                 return False
             if not apply(db, chat, mid, row["version"] + 1, author=row["author"],
                          kind=row["kind"], sent_at=row["sent_at"], body=row["body"],
-                         files=[(extra["filename"], stream)], metadata=row["metadata"], root=root):
+                         files=[(extra["filename"], stream)], bot_source=row["bot_source"], metadata=row["metadata"], root=root):
                 return False
         db.execute("UPDATE message SET file_status='ready' WHERE chat=%s AND id=%s", (chat, mid))
         return True

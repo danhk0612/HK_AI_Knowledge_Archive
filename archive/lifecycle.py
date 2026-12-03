@@ -77,6 +77,7 @@ def apply(
     body="",
     metadata=None,
     deleted=False,
+    bot_source=False,
     files=(),
     root=FILES,
 ):
@@ -99,10 +100,10 @@ def apply(
     invalidate_sources(db, chat, [message_id], deleted)
     db.execute("DELETE FROM attachment WHERE chat=%s AND id=%s", key)
     db.execute(
-        """INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted,metadata)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(chat,id) DO UPDATE SET
+        """INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted,metadata,bot_source)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(chat,id) DO UPDATE SET
         version=excluded.version,author=excluded.author,sent_at=excluded.sent_at,
-        kind=excluded.kind,body=excluded.body,deleted=excluded.deleted,metadata=excluded.metadata,file_status=NULL""",
+        kind=excluded.kind,body=excluded.body,deleted=excluded.deleted,metadata=excluded.metadata,bot_source=excluded.bot_source,file_status=NULL""",
         (
             *key,
             version,
@@ -112,6 +113,7 @@ def apply(
             None if deleted else body,
             deleted,
             Jsonb(metadata) if metadata is not None and not deleted else None,
+            bot_source and not deleted,
         ),
     )
     if not deleted:

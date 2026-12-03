@@ -19,6 +19,20 @@
 <label class="field">Client Secret<input type="password" name="client_secret" required autocomplete="new-password"></label>
 <label class="field full-row">HTTPS 콜백 주소<input type="url" name="redirect_uri" required placeholder="https://example.com/callback"></label>
 <button name="action" value="oidc_update">새 로그인 설정 검증</button></form></details>
+{% if not g.personal %}
+<h2 id="bot-sources">수집할 그룹 봇</h2>
+<p>BotFather에서 아카이브 봇의 Bot-to-Bot Communication Mode를 켜세요. 일반 알림을 받으려면 그룹 관리자 권한이 있거나 Group Privacy Mode가 꺼져 있어야 합니다.</p>
+<form class="paper form-grid" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">알림을 보내는 봇의 숫자 ID<input name="author" inputmode="numeric" pattern="[0-9]+" required><small>Telegram Desktop 내보내기에서 해당 글의 from_id가 user12345라면 12345를 입력하세요.</small></label>
+<label><input type="checkbox" name="allow_ai"> 이 봇의 수집 자료를 AI 분석에 허용</label>
+<button name="action" value="bot_source_add">그룹 확인 후 등록</button></form>
+<p>등록 이후의 글과 첨부를 자동 수집 기준에 따라 보관합니다. 봇이 쓴 명령은 실행하지 않습니다. 등록 해제 시 보관한 원문은 유지하고 AI 사용은 중단합니다.</p>
+{% for b in bot_sources %}<form class="paper editor" method="post">
+<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="chat" value="{{ b.chat }}"><input type="hidden" name="author" value="{{ b.author }}">
+<strong>{{ b.name }} · #{{ b.author }}</strong>{% if b.chat!=b.current_chat %}<small>이전 그룹 {{ b.chat }}</small>{% endif %}
+<label><input type="checkbox" name="allow_ai" {% if b.allow_ai %}checked{% endif %}> AI 분석 허용</label>
+<div class="actions"><button name="action" value="bot_source_policy">설정 저장</button><button name="action" value="bot_source_remove">등록 해제</button></div></form>{% endfor %}
+{% endif %}
 <h2 id="collection-limits">Telegram 자동 수집</h2>
 <p>새로 수신하거나 수정된 메시지에 적용합니다. 각 항목을 비우면 해당 제한을 해제합니다.</p>
 <form method="post" class="paper form-grid"><input type="hidden" name="csrf" value="{{ session.csrf }}">
