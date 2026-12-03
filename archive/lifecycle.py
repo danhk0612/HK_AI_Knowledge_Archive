@@ -36,6 +36,35 @@ def withdraw(db, author):
         apply(db, row["chat"], row["id"], row["version"], deleted=True)
 
 
+def invalidate_sources(db, chat, ids, deleted):
+    params = (chat, ids)
+    db.execute(
+        "DELETE FROM discussion WHERE id IN (SELECT discussion FROM discussion_source WHERE chat=%s AND id=ANY(%s))",
+        params,
+    )
+    db.execute(
+        "DELETE FROM chat_entry WHERE id IN (SELECT entry FROM citation WHERE chat=%s AND id=ANY(%s))",
+        params,
+    )
+    db.execute(
+        """DELETE FROM daily_result d USING classification c, topic t WHERE
+        d.chat=c.chat AND d.id=c.id AND c.topic=t.id AND t.source_chat=%s AND t.source_id=ANY(%s)""",
+        params,
+    )
+    db.execute("DELETE FROM topic WHERE source_chat=%s AND source_id=ANY(%s)", params)
+    db.execute("DELETE FROM daily_result WHERE chat=%s AND id=ANY(%s)", params)
+    if deleted:
+        db.execute("DELETE FROM classification WHERE chat=%s AND id=ANY(%s)", params)
+    else:
+        db.execute(
+            "DELETE FROM classification WHERE chat=%s AND id=ANY(%s) AND NOT manual", params
+        )
+        db.execute(
+            "UPDATE classification SET summary=NULL,embedding=NULL,model=NULL WHERE chat=%s AND id=ANY(%s)",
+            params,
+        )
+
+
 def apply(
     db,
     chat,
@@ -67,32 +96,8 @@ def apply(
         return False
     if deleted and old:
         version = max(version, old["version"])
-    db.execute(
-        "DELETE FROM discussion WHERE id IN (SELECT discussion FROM discussion_source WHERE chat=%s AND id=%s)",
-        key,
-    )
-    db.execute(
-        "DELETE FROM chat_entry WHERE id IN (SELECT entry FROM citation WHERE chat=%s AND id=%s)",
-        key,
-    )
-    db.execute(
-        """DELETE FROM daily_result d USING classification c, topic t WHERE
-        d.chat=c.chat AND d.id=c.id AND c.topic=t.id AND t.source_chat=%s AND t.source_id=%s""",
-        key,
-    )
-    db.execute("DELETE FROM topic WHERE source_chat=%s AND source_id=%s", key)
-    db.execute("DELETE FROM daily_result WHERE chat=%s AND id=%s", key)
+    invalidate_sources(db, chat, [message_id], deleted)
     db.execute("DELETE FROM attachment WHERE chat=%s AND id=%s", key)
-    if deleted:
-        db.execute("DELETE FROM classification WHERE chat=%s AND id=%s", key)
-    else:
-        db.execute(
-            "DELETE FROM classification WHERE chat=%s AND id=%s AND NOT manual", key
-        )
-        db.execute(
-            "UPDATE classification SET summary=NULL,embedding=NULL,model=NULL WHERE chat=%s AND id=%s",
-            key,
-        )
     db.execute(
         """INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted,metadata)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(chat,id) DO UPDATE SET

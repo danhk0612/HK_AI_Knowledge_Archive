@@ -30,9 +30,18 @@ from archive.commands import ALIASES, COMMANDS
 from archive.db import ANALYSIS_LOCK, connect
 from archive.credentials import unseal
 from archive.setup import pair_chat, bot_form, digest, oidc_form, telegram
-from archive.lifecycle import FILES, LOCK, withdraw
+from archive.lifecycle import FILES, LOCK, invalidate_sources, withdraw
 from archive.topics import change_topic
 from archive.transfer import export_zip, import_zip, date_range
+
+
+FILE_EXTENSION = "coalesce(lower(substring(a.filename from '[.]([^.]+)$')), '')"
+PREVIEW_TYPES = {
+    "jpg":"image/jpeg","jpeg":"image/jpeg","png":"image/png","webp":"image/webp","gif":"image/gif",
+    "mp4":"video/mp4","webm":"video/webm","mov":"video/quicktime","mp3":"audio/mpeg",
+    "ogg":"audio/ogg","oga":"audio/ogg","opus":"audio/ogg","m4a":"audio/mp4","wav":"audio/wav",
+    "pdf":"application/pdf","txt":"text/plain","md":"text/plain","csv":"text/plain","json":"text/plain",
+}
 
 
 MODEL_ROLES = {
@@ -631,6 +640,8 @@ def register(app):
             desktop_json_mib=MAX_JSON_BYTES // 1024**2, desktop_media_gib=MAX_MEDIA_BYTES // 1024**3,
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
             outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
+            file_types=[r["ext"] for r in g.db.execute(
+                "SELECT DISTINCT "+FILE_EXTENSION+" ext FROM attachment a JOIN connection USING(chat) ORDER BY ext")],
             collection_limits=collection_limits(g.db),
             receiver_status=g.db.execute("""SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory'
                 AND granted AND classid=0 AND objid=897670 AND objsubid=1
@@ -664,19 +675,7 @@ def register(app):
             ).fetchall(),
         )
 
-    @app.get("/timeline")
-    @authenticated
-    def timeline():
-        page = listing_page()
-        keys = ("q","kind","author","start","end","sort","size")
-        filters = {key:request.args[key] for key in keys if request.args.get(key)}
-        order = {"new":"m.sent_at DESC NULLS LAST,m.id DESC","old":"m.sent_at ASC NULLS LAST,m.id ASC",
-                 "author":"p.name ASC NULLS LAST,m.author ASC NULLS LAST,m.id DESC"}
-        sort = filters.get("sort","new")
-        size = filters.get("size","50")
-        if sort not in order or size not in ("25","50","100","200"):
-            abort(400,"정렬 또는 표시 개수를 확인하세요.")
-        size = int(size)
+    def timeline_query(filters):
         where = ["NOT m.deleted"]
         params = []
         for key, op in (("start",">="),("end","<=")):
@@ -698,6 +697,22 @@ def register(app):
                 where.append(column+"=%s")
                 params.append(filters[key])
         source = " FROM message m JOIN connection USING(chat) LEFT JOIN member_profile p ON p.id=m.author WHERE "+" AND ".join(where)
+        return source,params
+
+    @app.get("/timeline")
+    @authenticated
+    def timeline():
+        page = listing_page()
+        keys = ("q","kind","author","start","end","sort","size")
+        filters = {key:request.args[key] for key in keys if request.args.get(key)}
+        order = {"new":"m.sent_at DESC NULLS LAST,m.id DESC","old":"m.sent_at ASC NULLS LAST,m.id ASC",
+                 "author":"p.name ASC NULLS LAST,m.author ASC NULLS LAST,m.id DESC"}
+        sort = filters.get("sort","new")
+        size = filters.get("size","50")
+        if sort not in order or size not in ("25","50","100","200"):
+            abort(400,"정렬 또는 표시 개수를 확인하세요.")
+        size = int(size)
+        source,params = timeline_query(filters)
         count = g.db.execute("SELECT count(*) n"+source,params).fetchone()["n"]
         pages = max(1,(count+size-1)//size)
         page = min(page,pages)
@@ -711,6 +726,73 @@ def register(app):
         kinds = g.db.execute("SELECT DISTINCT kind FROM message JOIN connection USING(chat) WHERE NOT deleted AND kind IS NOT NULL ORDER BY kind").fetchall()
         return render_template("timeline.html",rows=rows,authors=authors,kinds=kinds,page=page,pages=pages,
                                size=size,sort=sort,count=count,more=page<pages,filters=filters)
+
+    @app.post("/archive/delete")
+    @authenticated
+    def delete_sources():
+        form = request.form
+        mode = form.get("mode")
+        period = mode in ("period_chats", "period_files")
+        files = mode == "period_files"
+        g.db.execute("SELECT pg_advisory_xact_lock(897664)")
+        admin = bool(g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone())
+        if period and not admin:
+            abort(403)
+        g.db.execute("SELECT pg_advisory_xact_lock(%s)",(LOCK,))
+        if period:
+            start,end = date_range(form)
+            if not start or not end:
+                abort(400,"시작일과 종료일을 모두 선택하세요.")
+            source = " FROM message m JOIN connection USING(chat) WHERE NOT m.deleted AND m.sent_at >= %s AND m.sent_at < %s"
+            params = [start,end]
+        else:
+            source,params = timeline_query(request.args)
+            if not admin:
+                source += " AND m.author=%s"
+                params.append(g.actor)
+        if mode == "selected":
+            ids = form.getlist("mid")
+            if not ids or len(ids)>200 or any(not re.fullmatch(r"[0-9]{1,19}",v) or int(v)>=2**63 for v in ids):
+                abort(400,"삭제할 채팅을 선택하세요.")
+            source += " AND m.id=ANY(%s)"
+            params.append([int(v) for v in ids])
+        elif not period and mode != "filtered":
+            abort(400)
+        if files:
+            types = form.getlist("ext")
+            if not types:
+                abort(400,"자료 형식을 하나 이상 선택하세요.")
+            source = source.replace(" WHERE ", " JOIN attachment a ON (a.chat,a.id)=(m.chat,m.id) WHERE ",1)
+            source += " AND "+FILE_EXTENSION+"=ANY(%s)"
+            params.append(types)
+        fields = "m.chat,m.id,m.version" + (",a.object_key" if files else "")
+        rows = g.db.execute("SELECT "+fields+source+" ORDER BY "+fields,params).fetchall()
+        if mode == "selected" and len(rows) != len(set(ids)):
+            abort(403,"삭제할 수 없는 채팅이 포함되어 있습니다.")
+        back = url_for("admin",_anchor="data-cleanup") if period else url_for("timeline",**request.args)
+        label = "첨부 파일" if files else "채팅"
+        digest = hashlib.sha256(str((g.actor,mode,rows)).encode()).hexdigest()
+        if form.get("stage") != "delete":
+            session["delete_preview"] = digest
+            return render_template("delete_confirm.html",count=len(rows),label=label,files=files,
+                                   back=back,params=[(k,v) for k,v in form.items(multi=True) if k not in ("stage","csrf")])
+        if session.pop("delete_preview",None) != digest:
+            abort(409,"삭제 대상이 바뀌었습니다. 대상을 다시 확인하세요.")
+        if rows:
+            chat = rows[0]["chat"]  # The installation has one active connection.
+            ids = sorted({r["id"] for r in rows})
+            invalidate_sources(g.db,chat,ids,deleted=not files)
+            if files:
+                g.db.execute("DELETE FROM attachment WHERE object_key=ANY(%s)",([r["object_key"] for r in rows],))
+                g.db.execute("""UPDATE message m SET version=version+1,file_status=CASE WHEN EXISTS(
+                    SELECT 1 FROM attachment a WHERE (a.chat,a.id)=(m.chat,m.id)) THEN 'ready' END
+                    WHERE chat=%s AND id=ANY(%s)""",(chat,ids))
+            else:
+                g.db.execute("DELETE FROM attachment WHERE chat=%s AND id=ANY(%s)",(chat,ids))
+                g.db.execute("""UPDATE message SET deleted=true,author=NULL,sent_at=NULL,kind=NULL,
+                    body=NULL,metadata=NULL,file_status=NULL WHERE chat=%s AND id=ANY(%s)""",(chat,ids))
+        session["delete_result"] = f"{label} {len(rows)}건을 삭제했습니다."
+        return redirect(back)
 
     @app.get("/timeline/summaries")
     @authenticated
@@ -793,8 +875,12 @@ def register(app):
         if not row:
             abort(404)
         files = g.db.execute(
-            "SELECT object_key,filename FROM attachment WHERE id=%s", (mid,)
+            """SELECT object_key,filename,left(search_text,8000) AS excerpt,
+                      length(search_text)>8000 AS truncated FROM attachment
+               WHERE chat=%s AND id=%s ORDER BY filename,object_key""", (row["chat"],mid)
         ).fetchall()
+        for file in files:
+            file["preview"] = PREVIEW_TYPES.get(file["filename"].rpartition(".")[2].lower()) if "." in file["filename"] else None
         return render_template("source.html", row=row, files=files)
 
     @app.get("/file/<uuid:key>")
@@ -806,9 +892,14 @@ def register(app):
         ).fetchone()
         if not row:
             abort(404)
-        return send_file(
-            FILES / f"{key}.blob", download_name=row["filename"], as_attachment=True
-        )
+        filename = row["filename"]
+        mime = PREVIEW_TYPES.get(filename.rpartition(".")[2].lower()) if "." in filename else None
+        inline = request.args.get("preview") == "1" and bool(mime)
+        response = send_file(FILES / f"{key}.blob", download_name=filename,
+                             as_attachment=not inline, mimetype=mime if inline else None)
+        if inline:
+            response.headers["Content-Security-Policy"] = "sandbox; default-src 'none'; frame-ancestors 'self'"
+        return response
 
     @app.post("/rooms")
     @authenticated

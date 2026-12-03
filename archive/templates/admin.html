@@ -2,6 +2,7 @@
 {% block title %}시스템 관리 · 지식 아카이브{% endblock %}
 {% block content %}
 <h1>시스템 관리</h1>
+<details class="admin-group" name="admin-section" id="settings-telegram"><summary>Telegram 연결·수집</summary>
 <h2>Telegram 연결</h2><p><a href="{{ url_for('recover_connection') }}">연결 점검 · 복구 · 그룹 이전</a></p>
 <p>수신기 {{ '준비됨' if receiver_status.ready else '대기 중' }} · 마지막 수신 {% if receiver_status.last_received %}<time datetime="{{ receiver_status.last_received.isoformat() }}">{{ receiver_status.last_received.strftime('%Y.%m.%d %H:%M %Z') }}</time>{% else %}기록 없음{% endif %} · 첨부 색인 대기 {{ receiver_status.pending_files }}건</p>
 <details class="paper"><summary>봇·API 자격 증명 다시 연결</summary>
@@ -26,6 +27,8 @@
 <label class="field full-row">허용할 파일 확장자<input name="extensions" value="{{ collection_limits.extensions | join(', ') }}" placeholder="예: jpg, pdf, txt"><small>마지막 확장자를 사용하며 대소문자를 구분하지 않습니다. 목록을 지정하면 확장자가 없는 파일도 건너뜁니다.</small></label>
 <p class="full-row">기준을 벗어난 메시지는 첨부와 캡션을 함께 건너뜁니다. 보관 중인 메시지가 수정으로 기준을 벗어나면 기존 보관본도 제거합니다. 수동 가져오기에는 적용되지 않습니다.</p>
 <div class="actions full-row"><button name="action" value="collection_limits">자동 수집 설정 저장</button></div></form>
+</details>
+<details class="admin-group" name="admin-section" id="settings-members"><summary>회원·초대</summary>
 {% if not g.personal %}<h2>서비스 가입 초대</h2>
 <p>가입 안내 링크는 하루 동안 유효합니다. 새로 만들면 이전 안내 링크가 해제됩니다. Telegram 그룹 주소는 Telegram에서 별도로 관리합니다.</p>
 <form method="post" class="editor"><input type="hidden" name="csrf" value="{{ session.csrf }}">
@@ -39,6 +42,8 @@
 <form class="room-create" action="/admin/role" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">회원<select required name="user">{% for u in users %}<option value="{{ u.id }}">{{ u.name or '회원' }} (#{{ u.id }})</option>{% endfor %}</select></label>
 <label class="field">변경할 역할<select name="role"><option>MEMBER</option><option>ADMIN</option></select></label><button>역할 변경</button></form>
+</details>
+<details class="admin-group" name="admin-section" id="settings-data"><summary>자료 이전·보존·비우기</summary>
 <h2>자료 내보내기·가져오기</h2>
 <p>연결된 그룹의 원문을 ZIP 파일로 옮깁니다. 날짜를 비우면 전체 기간을 사용합니다.</p>
 {% if transfer_result %}<p role="status">가져옴 {{ transfer_result.added }}건 · 건너뜀 {{ transfer_result.skipped }}건</p>{% endif %}
@@ -69,8 +74,19 @@
 <div class="actions"><button>가져오기 실행</button></div></div></form>
 {% set imported=session.pop('desktop_result',none) %}{% if imported %}<p role="status">{{ imported.name }} · 가져옴 {{ imported.added }}건 · 중복 {{ imported.duplicate }}건 · 제외 {{ imported.excluded }}건 · 삭제 여부 식별 불가 {{ imported.uncertain or 0 }}건 · 미지원 {{ imported.unsupported }}건 · 누락 첨부 {{ imported.missing }}건</p>{% endif %}
 <script src="{{ url_for('static', filename='desktop-import.js') }}" defer></script>
+<h2 id="data-cleanup">기간별 비우기</h2>
+<form class="paper form-grid" method="post" action="{{ url_for('delete_sources') }}">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">시작일<input type="date" name="start" required></label>
+<label class="field">종료일 (당일 포함)<input type="date" name="end" required></label>
+<fieldset class="full-row"><legend>자료 형식 (첨부 파일 비우기에 적용)</legend>
+{% for ext in file_types %}<label><input type="checkbox" name="ext" value="{{ ext }}"> {{ ext or '확장자 없음' }}</label> {% else %}저장된 첨부 파일이 없습니다.{% endfor %}</fieldset>
+<div class="actions full-row"><button name="mode" value="period_chats">채팅 비우기 대상 확인</button>
+<button name="mode" value="period_files" {% if not file_types %}disabled{% endif %}>첨부 파일 비우기 대상 확인</button></div></form>
 <h2>원본 자료 보존 기간</h2><form class="room-create" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">보존 일수 (비우면 무기한)<input type="number" min="1" max="365000" name="days"></label><button name="action" value="retention">보존 기간 적용</button></form>
+</details>
+<details class="admin-group" name="admin-section" id="settings-ai"><summary>AI 연결·모델·처리</summary>
 <h2>AI 연결</h2>
 <form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <p>이전 모델로 색인된 자료 {{ outdated.n }}건 · 재색인 대기 {{ outdated.queued }}건</p>
@@ -128,10 +144,14 @@
 <h2>비용 기록</h2>{% if usage %}<div class="table-wrap"><table><thead><tr><th>기간 (UTC)</th><th>역할</th><th>연결 / 모델</th><th>보고된 토큰 합계</th><th>금액 (USD)</th><th>상태</th></tr></thead><tbody>
 {% for u in usage %}<tr><td>{{ u.period }}</td><td>{{ model_roles[u.role][0] ~ " · " if u.role in model_roles else "" }}{{ u.role }}</td><td>{{ u.gateway or '미기록' }} / {{ u.model or '미기록' }}</td><td>{{ u.tokens if u.tokens is not none else '미보고' }}</td><td>{{ u.amount }}</td><td>{{ '정산' if u.settled else '예약' }}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p>기록된 비용이 없습니다.</p>{% endif %}
+</details>
+<details class="admin-group" name="admin-section" id="settings-reset"><summary>초기화</summary>
 <h2>아카이브 초기화</h2>
 <details class="paper"><summary>모든 자료 삭제 및 처음부터 연결</summary>
 <p>회원·동의·원문·첨부·대화방·AI 기록과 연결 설정을 삭제합니다. 첨부 파일과 Telegram 수신 세션은 작업 프로세스가 정리합니다. 초기화 후 마법사에서 봇과 대화를 다시 선택하세요. Telegram 대화, NAS 자체 백업과 도메인 설정은 유지됩니다.</p>
 <form method="post" class="editor"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">확인하려면 ‘아카이브 초기화’를 입력하세요<input name="confirm" required autocomplete="off"></label>
 <button class="danger" name="action" value="factory_reset">모두 삭제하고 설치 시작</button></form></details>
+</details>
+<script src="{{ url_for('static',filename='admin-sections.js') }}" defer></script>
 {% endblock %}

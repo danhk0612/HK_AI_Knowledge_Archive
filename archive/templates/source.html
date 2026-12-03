@@ -17,9 +17,20 @@
   {% if files or row.file_status == 'unavailable' %}
     <h2>첨부 파일</h2>
     {% if row.file_status == 'unavailable' %}<p class="warning">첨부 원본을 받지 못했습니다.</p>{% endif %}
-    {% for f in files %}<p><a href="/file/{{ f.object_key }}">{{ f.filename }} 다운로드</a></p>{% endfor %}
+    {% for f in files %}
+    {% set preview=url_for('attachment',key=f.object_key,preview=1) %}
+    {% if f.preview and f.preview.startswith('image/') %}<img class="source-preview" src="{{ preview }}" alt="{{ f.filename }}">
+    {% elif f.preview and f.preview.startswith('audio/') %}<audio controls preload="metadata" src="{{ preview }}"></audio>
+    {% elif f.preview and f.preview.startswith('video/') %}<video class="source-preview" controls preload="metadata" src="{{ preview }}"></video>
+    {% elif f.preview %}<iframe class="document-preview" sandbox src="{{ preview }}" title="{{ f.filename }}"></iframe>
+    {% elif f.excerpt %}<h3>{{ f.filename }}</h3><p class="reading">{{ f.excerpt }}</p>
+    {% if f.truncated %}<small>앞 8,000자를 표시합니다.</small>{% endif %}
+    {% endif %}<p><a href="/file/{{ f.object_key }}">{{ f.filename }} 다운로드</a></p>{% endfor %}
   {% endif %}
   {% if row.summary %}<h2>AI 요약</h2><p class="reading">{{ row.summary }}</p>{% endif %}
   {% if row.metadata %}<details><summary>자료 정보</summary><pre>{{ row.metadata|tojson(indent=2) }}</pre></details>{% endif %}
 </article>
+{% if g.is_admin or row.author==g.actor %}<form method="post" action="{{ url_for('delete_sources') }}">
+<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="mid" value="{{ row.id }}">
+<button name="mode" value="selected">이 채팅 삭제…</button></form>{% endif %}
 {% endblock %}

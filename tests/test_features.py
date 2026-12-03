@@ -98,6 +98,60 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
                         self.assertIn('rel="prev"', html)
                         self.assertIsNone(next_link)
 
+    def test_archive_deletion_and_preview(self):
+        from io import BytesIO
+        self.db.execute("INSERT INTO member VALUES(71,true),(72,false)")
+        for mid,author in ((1,71),(2,72),(3,72)):
+            apply(self.db,-7,mid,1,author=author,body="자료",sent_at="2026-12-03T14:00:00Z",
+                  kind="document",files=[("pic.png",BytesIO(b"image")),("memo.txt",BytesIO(b"text"))],root=self.root)
+        owner,user = app.test_client(),app.test_client()
+        for client,uid in ((owner,71),(user,72)):
+            with client.session_transaction() as session:
+                session.update(uid=uid,csrf="test")
+        with (patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member",side_effect=lambda db,uid:uid==71),
+              patch("archive.views.FILES",self.root)):
+            self.assertIn('class="source-preview"',user.get("/source/2").get_data(as_text=True))
+            key = self.db.execute("SELECT object_key FROM attachment WHERE filename='pic.png' LIMIT 1").fetchone()["object_key"]
+            response=user.get(f"/file/{key}?preview=1")
+            self.assertEqual(response.mimetype,"image/png")
+            self.assertTrue(response.headers["Content-Disposition"].startswith("inline"))
+            response.close()
+            def post(client,mode,**fields):
+                return client.post("/archive/delete",data=dict(csrf="test",mode=mode,**fields))
+            self.assertEqual(post(user,"selected",mid=["1","2"]).status_code,403)
+            period=dict(start="2026-12-03",end="2026-12-03",ext=["png"])
+            self.assertEqual(post(user,"period_files",**period).status_code,403)
+            self.assertEqual(post(owner,"period_files",stage="delete",**period).status_code,409)
+            self.assertIn("첨부 파일 3건",post(owner,"period_files",**period).get_data(as_text=True))
+            self.assertEqual(post(owner,"period_files",stage="delete",**period).status_code,302)
+            self.assertEqual(user.get(f"/file/{key}?preview=1").status_code,404)
+            self.assertEqual(self.db.execute("SELECT count(*) n FROM attachment WHERE filename='memo.txt'").fetchone()["n"],3)
+            self.assertIn("채팅 2건",post(user,"filtered").get_data(as_text=True))
+            self.assertEqual(post(user,"filtered",stage="delete").status_code,302)
+            self.assertEqual(user.get("/source/2").status_code,404)
+            self.assertIn("채팅 1건",post(owner,"period_chats",**period).get_data(as_text=True))
+            self.assertEqual(post(owner,"period_chats",stage="delete",**period).status_code,302)
+            self.assertEqual(self.db.execute("SELECT count(*) n FROM message WHERE NOT deleted").fetchone()["n"],0)
+
+    def test_delete_filtered_across_pages(self):
+        self.db.execute("INSERT INTO member VALUES(71,true)")
+        self.db.execute("""INSERT INTO message(chat,id,author,version,body,deleted)
+                         SELECT -7,n,71,1,'selected',false FROM generate_series(1,251) n""")
+        client=app.test_client()
+        with client.session_transaction() as session:
+            session.update(uid=71,csrf="test")
+        path="/archive/delete?q=selected"
+        form=dict(csrf="test",mode="filtered")
+        with (patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member",return_value=True)):
+            self.assertIn("채팅 251건",client.post(path,data=form).get_data(as_text=True))
+            self.db.execute("UPDATE message SET body='keep',version=2 WHERE id=1")
+            self.assertEqual(client.post(path,data=dict(form,stage="delete")).status_code,409)
+            self.assertIn("채팅 250건",client.post(path,data=form).get_data(as_text=True))
+            self.assertEqual(client.post(path,data=dict(form,stage="delete")).status_code,302)
+            self.assertEqual(self.db.execute("SELECT id FROM message WHERE NOT deleted").fetchall(),[{"id":1}])
+
     def test_live_collection_settings(self):
         self.db.execute("INSERT INTO member VALUES(71,true)")
         client = app.test_client()
