@@ -1,4 +1,5 @@
 """Telegram command vocabulary and archive navigation for the connected chat."""
+import json
 import os
 from datetime import date, timedelta
 from urllib.parse import urlencode, urlsplit
@@ -51,6 +52,12 @@ def send_text(send, chat, text, *, button=None, url=None):
 def worker_online(db):
     return db.execute("""SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted AND classid=0
         AND objid=897668 AND objsubid=1 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())""").fetchone()
+
+
+def request_overview(db,msg,name,value):
+    if worker_online(db):
+        payload=json.dumps([name,msg["chat_id"],msg["sender_id"]["user_id"],msg["date"],value],ensure_ascii=False)
+        db.execute("SELECT pg_notify('telegram_question',%s)",(payload,))
 
 
 def excerpt(text, limit):
@@ -116,6 +123,7 @@ def handle_command(db,msg,send):
         if arg:
             term=arg[:500]
             link("전체 검색 결과","/timeline",preview="검색 결과\n"+list_preview(db,chat,term=term),q=term)
+            request_overview(db,msg,name,term)
         else:
             send_text(send,chat,"예: /검색 견적서")
     elif name in ("today","digest"):
@@ -138,6 +146,8 @@ def handle_command(db,msg,send):
         else:
             heading = "일일 요약 생성 전 · 최근 자료" if name=="digest" else "최근 자료"
             link("해당 날짜 전체 채팅","/timeline",preview=f"{day} · {heading}\n{preview}",start=day,end=day)
+        if name=="digest":
+            request_overview(db,msg,name,day.isoformat())
     elif name=="status":
         if db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(actor,)).fetchone():
             ai=db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]

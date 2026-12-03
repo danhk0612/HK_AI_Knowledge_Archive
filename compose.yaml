@@ -138,6 +138,7 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ASK_AUTHORS: ${TELEGRAM_ASK_AUTHORS:-}
+      PGTZ: ${TZ:-UTC}
       TELEGRAM_ASK_SOURCES: ${TELEGRAM_ASK_SOURCES:-}
     volumes:
       - socket:/var/run/postgresql

@@ -91,3 +91,33 @@ class Commands(ArchiveFixture,unittest.TestCase):
         deliver("summary/7/7/31/2",["31/2"])
         self.assertEqual(model.call_count,2)
         self.assertIn("합성 결과",replies[-1]["text"])
+
+    def test_overview_scope_and_change_during_generation(self):
+        db=self.db
+        db.execute("UPDATE connection SET chat=7")
+        db.execute("INSERT INTO service_consent VALUES(7,7,1,to_timestamp(0))")
+        for i in range(1,6):
+            db.execute("""INSERT INTO message(chat,id,version,author,sent_at,kind,body,desktop,deleted)
+                VALUES(7,%s,1,7,'2026-12-03 12:00','text',%s,%s,false)""",
+                       (i,"견적 "+str(i) if i!=5 else "회의",i==3))
+        allowed=["1/1","2/1","3/1","4/2","5/1"]
+        model=Mock(return_value=("fixture",{"choices":[{"message":{"content":"승인 자료 정리"}}]}))
+        replies=[]
+        def run(name,value,versions):
+            dispatch(db,json.dumps([name,7,7,100,value]),7,"bot",{7},versions,replies.append,model)
+        run("search","견적",["1/1"])
+        model.assert_not_called()
+        run("search","견적",allowed)
+        sources=json.loads(model.call_args.args[1]["messages"][1]["content"])["sources"]
+        self.assertEqual([s["id"] for s in sources],[2,1])
+        self.assertIn("검색 결과 비교",replies[-1]["text"])
+        run("digest","2026-12-02",allowed)
+        self.assertEqual(model.call_count,1)
+        run("digest","2026-12-03",allowed)
+        self.assertIn("일일 브리핑",replies[-1]["text"])
+        def change(*args):
+            db.execute("UPDATE message SET version=2 WHERE id=2")
+            return model.return_value
+        model.side_effect=change
+        run("search","견적",allowed)
+        self.assertEqual(len(replies),2)
