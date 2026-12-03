@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from archive.search import literal_matches
 from archive.credentials import seal, unseal
 from archive.db import connect
 
@@ -323,30 +324,73 @@ def search_queries(value):
 def search_evidence(db, query, since, until, source_versions, invoke):
     terms, scope, author = query
     model, vector = embed(" ".join(terms), invoke) if terms else (None,None)
-    return db.execute(
-        """WITH candidates AS (
-            SELECT m.chat,m.id,m.version,m.sent_at,p.name AS author,t.name AS topic,t.tags,concat_ws(E'\n',nullif(m.body,''),c.summary,a.content) AS body,
-                CASE WHEN c.model=%(model)s AND vector_dims(c.embedding)=vector_dims(%(v)s::vector)
-                     THEN c.embedding <=> %(v)s::vector END AS distance
-            FROM ai_source m LEFT JOIN classification c USING(chat,id)
-            LEFT JOIN topic t ON t.id=c.topic LEFT JOIN member_profile p ON p.id=m.author
-            LEFT JOIN LATERAL (
-                SELECT string_agg(concat_ws(E'\n','[파일: '||filename||']',search_text),E'\n' ORDER BY filename) AS content
-                FROM attachment WHERE (chat,id)=(m.chat,m.id) AND m.kind NOT IN ('location','contact')
-            ) a ON true
-            WHERE (%(author)s='' OR strpos(lower(coalesce(p.name,m.metadata->>'sender','')),%(author)s)>0)
-              AND (%(scope)s='all' OR (%(scope)s='attachments' AND a.content IS NOT NULL)
-                   OR (%(scope)s='messages' AND m.kind='text'))
-              AND (%(versions)s::text[] IS NULL OR concat(m.id,'/',m.version)=ANY(%(versions)s::text[]))
-              AND (%(since)s::timestamptz IS NULL OR m.sent_at >= %(since)s)
-              AND (%(until)s::timestamptz IS NULL OR m.sent_at < %(until)s)
-              AND (m.body<>'' OR c.summary IS NOT NULL OR a.content IS NOT NULL))
-        SELECT * FROM candidates CROSS JOIN LATERAL (
-            SELECT count(*) AS hits FROM unnest(%(terms)s::text[]) AS t WHERE strpos(lower(concat_ws(' ',body,author,topic,array_to_string(tags,' '))),t)>0
-        ) AS rank WHERE hits>0 OR distance<0.4 OR cardinality(%(terms)s::text[])=0
-        ORDER BY hits DESC,distance NULLS LAST,sent_at DESC,id DESC LIMIT 9""",
-        dict(model=model,v=vector,scope=scope,author=author,versions=source_versions,since=since,until=until,terms=list(terms))
-    ).fetchall()
+    params = dict(model=model,v=vector,scope=scope,author=author,versions=source_versions,
+                  since=since,until=until,terms=list(terms))
+    lexical = []
+    for n,term in enumerate(terms):
+        matches,values = literal_matches(term,f"%(pattern{n})s")
+        params[f"term{n}"] = term
+        params[f"pattern{n}"] = values[0]
+        # Do not use raw location or contact contents as AI search signals.
+        lexical.append(f"""SELECT x.chat,x.id,{n} AS term FROM ({matches}) x
+            JOIN message m USING(chat,id) WHERE m.kind IS DISTINCT FROM 'location' AND m.kind IS DISTINCT FROM 'contact'
+            UNION ALL SELECT c.chat,c.id,{n} FROM classification c LEFT JOIN topic t ON t.id=c.topic
+            WHERE strpos(lower(concat_ws(' ',c.summary,t.name,array_to_string(t.tags,' '))),%(term{n})s)>0
+            UNION ALL SELECT m.chat,m.id,{n} FROM message m JOIN member_profile p ON p.id=m.author
+            WHERE strpos(lower(p.name),%(term{n})s)>0
+            UNION ALL SELECT m.chat,m.id,{n} FROM message m WHERE m.kind IN ('location','contact')
+            AND strpos(CASE m.kind WHEN 'location' THEN '위치 공유' ELSE '연락처 공유' END,%(term{n})s)>0""")
+    hits = " UNION ALL ".join(lexical) or "SELECT NULL::bigint chat,NULL::bigint id,0 term WHERE false"
+    # Restrict source and attachment lookups to actual keyword or semantic hits.
+    # Model and dimension checks also support archives with multiple embedding models.
+    candidate_join = " JOIN candidate_ids k USING(chat,id)" if terms else ""
+    # Fuse ranks rather than raw keyword counts and cosine distances (different scales).
+    ranking = """lex AS (SELECT chat,id,row_number() OVER(ORDER BY hits DESC,distance NULLS LAST,sent_at DESC,id DESC) rank
+                              FROM filtered WHERE hits>0 ORDER BY rank LIMIT 32),
+                 sem AS (SELECT chat,id,row_number() OVER(ORDER BY distance,sent_at DESC,id DESC) rank
+                              FROM filtered WHERE distance<0.4 ORDER BY rank LIMIT 32),
+                 ranked AS MATERIALIZED (SELECT f.*,
+                     coalesce(1.0/(60+l.rank),0)+coalesce(1.0/(60+v.rank),0) score
+                     FROM lex l FULL JOIN sem v USING(chat,id) JOIN filtered f USING(chat,id)
+                     ORDER BY score DESC,f.hits DESC,f.distance NULLS LAST,f.sent_at DESC,f.id DESC LIMIT 9)""" if terms else """
+                 ranked AS MATERIALIZED (SELECT f.*,0 score FROM filtered f ORDER BY sent_at DESC,id DESC LIMIT 9)"""
+    return db.execute("""WITH hits AS MATERIALIZED (SELECT chat,id,count(DISTINCT term) hits FROM ("""+hits+""") l GROUP BY chat,id),
+        candidate_ids AS (SELECT chat,id FROM hits UNION SELECT chat,id FROM classification
+            WHERE model=%(model)s AND CASE WHEN vector_dims(embedding)=vector_dims(%(v)s::vector)
+                THEN embedding <=> %(v)s::vector END < 0.4),
+        filtered AS (
+            SELECT s.chat,s.id,s.version,s.sent_at,
+                   coalesce(h.hits,0) hits,d.distance
+            FROM ai_source s """+candidate_join+""" LEFT JOIN hits h USING(chat,id)
+            LEFT JOIN classification c USING(chat,id)
+            LEFT JOIN member_profile p ON p.id=s.author
+            CROSS JOIN LATERAL (SELECT CASE WHEN c.model=%(model)s AND vector_dims(c.embedding)=vector_dims(%(v)s::vector)
+                THEN c.embedding <=> %(v)s::vector END AS distance) d
+            WHERE (h.hits>0 OR d.distance<0.4 OR cardinality(%(terms)s::text[])=0)
+              AND (%(author)s='' OR strpos(lower(coalesce(p.name,s.metadata->>'sender','')),%(author)s)>0)
+              AND (%(versions)s::text[] IS NULL OR concat(s.id,'/',s.version)=ANY(%(versions)s::text[]))
+              AND (%(since)s::timestamptz IS NULL OR s.sent_at >= %(since)s)
+              AND (%(until)s::timestamptz IS NULL OR s.sent_at < %(until)s)
+              AND (%(scope)s='all' OR (%(scope)s='messages' AND s.kind='text') OR
+                  (%(scope)s='attachments' AND s.kind NOT IN ('location','contact') AND EXISTS(
+                      SELECT 1 FROM attachment a WHERE (a.chat,a.id)=(s.chat,s.id))))
+              AND (s.body<>'' OR c.summary IS NOT NULL OR EXISTS(
+                      SELECT 1 FROM attachment a WHERE (a.chat,a.id)=(s.chat,s.id)))
+            ), """+ranking+"""
+        SELECT r.id,r.version,r.sent_at,p.name AS author,t.name AS topic,
+            concat_ws(E'\n',nullif(s.body,''),c.summary,docs.content) body,coalesce(docs.partial,false) partial
+        FROM ranked r JOIN ai_source s USING(chat,id,version)
+        LEFT JOIN member_profile p ON p.id=s.author LEFT JOIN classification c ON (c.chat,c.id)=(r.chat,r.id)
+        LEFT JOIN topic t ON t.id=c.topic LEFT JOIN LATERAL (
+            SELECT string_agg('[파일: '||filename||']'||E'\n'||coalesce(part,''),E'\n' ORDER BY filename,pos) content,
+                   max(total)>count(*) AS partial FROM (
+                SELECT a.filename,p.pos,p.body part,count(*) OVER() total
+                FROM attachment a LEFT JOIN attachment_passage p USING(object_key)
+                WHERE (a.chat,a.id)=(r.chat,r.id) AND s.kind NOT IN ('location','contact')
+                ORDER BY (SELECT count(*) FROM unnest(%(terms)s::text[]) word
+                    WHERE strpos(lower(concat_ws(' ',a.filename,p.body)),word)>0) DESC,
+                    a.filename,p.pos LIMIT 4) excerpts
+        ) docs ON true ORDER BY r.score DESC,r.hits DESC,r.distance NULLS LAST,r.sent_at DESC,r.id DESC""",params).fetchall()
 
 
 def evidence_excerpt(body, terms, question):
@@ -449,7 +493,7 @@ def answer(db, question, invoke=call, *, role="web_chat", history=(), source_ver
                 rows[mid] = {"version":row["version"],"index":len(rows)}
                 invoke.relevance[len(rows)] = 1/rank
                 context["sources"].append({"number":len(rows),"date":row["sent_at"].astimezone(zone).isoformat(),
-                    "author":row["author"],"topic":row["topic"],"text":excerpt,"excerpt_only":len(excerpt)<len(body) or "[추출 한도 도달]" in body})
+                    "author":row["author"],"topic":row["topic"],"text":excerpt,"excerpt_only":row.get("partial",False) or len(excerpt)<len(body) or "[추출 한도 도달]" in body})
         if not sources_current():
             return changed, []
         if rows and invoke.remaining is not None and invoke.remaining < 4*(512+estimated_input({"input":question})):

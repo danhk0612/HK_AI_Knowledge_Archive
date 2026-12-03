@@ -98,6 +98,28 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
                         self.assertIn('rel="prev"', html)
                         self.assertIsNone(next_link)
 
+    def test_literal_search_and_tied_cursor(self):
+        self.db.execute("""INSERT INTO message(chat,id,version,author,body,sent_at,deleted)
+            SELECT -7,n,1,71,CASE WHEN n=3 THEN '현장 A_%!' ELSE '현장' END,to_timestamp(1),false
+            FROM generate_series(1,60)n""")
+        with (app.test_client() as client,patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            with client.session_transaction() as session:
+                session.update(uid=71,csrf="test")
+            for term in ("_%!", "_%", "%"):
+                html=client.get("/timeline",query_string={"q":term}).get_data(as_text=True)
+                self.assertIn("검색 결과 1건",html)
+            for sort in ("old","new"):
+                one=client.get("/timeline",query_string={"size":25,"sort":sort,"q":"현장"}).get_data(as_text=True)
+                next_url=unescape(re.search(r'rel="next" href="([^"]+)',one)[1])
+                self.assertIn("after=",next_url)
+                two=client.get(next_url).get_data(as_text=True)
+                ids=lambda h:re.findall(r'href="/source/(\d+)"',h)
+                self.assertEqual(len(ids(two)),25)
+                self.assertFalse(set(ids(one)) & set(ids(two)))
+                prev_url=unescape(re.search(r'rel="prev" href="([^"]+)',two)[1])
+                self.assertEqual(ids(client.get(prev_url).get_data(as_text=True)),ids(one))
+
     def test_archive_deletion_and_preview(self):
         from io import BytesIO
         self.db.execute("INSERT INTO member VALUES(71,true),(72,false)")

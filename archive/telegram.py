@@ -11,6 +11,7 @@ from archive.consent import telegram_human_member
 from archive.credentials import unseal
 from archive.db import connect
 from archive.commands import parse_command, web_link
+from archive.search import literal_matches
 from archive.media import searchable_text
 
 
@@ -101,18 +102,27 @@ def publish_overview(db, payload, chat, authors, sources, post, invoke):
     if not db.execute(consent,user).fetchone() or not telegram_human_member(chat,actor):
         return
     if name=="search":
-        condition="strpos(lower(concat_ws(' ',s.body,a.content)),lower(%s))>0"
+        matches,values=literal_matches(value)
+        condition=f"""((s.kind IN ('contact','location') AND strpos(lower(s.body),lower(%s))>0)
+                      OR (s.kind NOT IN ('contact','location') AND (s.chat,s.id) IN ({matches})))"""
+        params=[value,*values]
         prompt="검색 의도에 맞게 결과들의 차이와 어느 원문을 열면 좋을지 한국어로 세 줄 이내로 설명하세요."
     else:
         condition="s.sent_at::date=%s::date"
+        params=[value]
         prompt="지정일의 핵심 내용과 명시된 결정·후속 작업을 한국어로 세 줄 이내로 정리하세요. 추측하지 마세요."
-    rows=db.execute(f"""SELECT s.id,s.version,concat_ws(E'\n',s.body,a.content) AS content
-        FROM ai_source s JOIN message m USING(chat,id)
-        LEFT JOIN LATERAL (SELECT string_agg(concat_ws(' ',filename,search_text),' ' ORDER BY filename) content
-            FROM attachment WHERE (chat,id)=(s.chat,s.id) AND s.kind NOT IN ('contact','location')) a ON true
+    rows=db.execute(f"""WITH selected AS MATERIALIZED (
+        SELECT s.chat,s.id,s.version,s.body,s.kind,s.sent_at FROM ai_source s JOIN message m USING(chat,id)
         WHERE s.chat=%s AND NOT m.desktop AND concat(s.id,'/',s.version)=ANY(%s::text[])
-        AND {condition} AND btrim(concat_ws(' ',s.body,a.content))<>''
-        ORDER BY s.sent_at DESC,s.id DESC LIMIT 8""",(chat,sources,value)).fetchall()
+          AND {condition} AND (btrim(s.body)<>'' OR (s.kind NOT IN ('contact','location') AND EXISTS(
+              SELECT 1 FROM attachment a WHERE (a.chat,a.id)=(s.chat,s.id))))
+        ORDER BY s.sent_at DESC,s.id DESC LIMIT 8)
+        SELECT s.id,s.version,concat_ws(E'\n',s.body,a.content) AS content FROM selected s
+        LEFT JOIN LATERAL (SELECT string_agg(concat_ws(' ',filename,body),E'\n' ORDER BY filename,pos) content
+            FROM (SELECT f.filename,p.pos,p.body FROM attachment f LEFT JOIN attachment_passage p USING(object_key)
+                  WHERE (f.chat,f.id)=(s.chat,s.id) AND s.kind NOT IN ('contact','location')
+                  ORDER BY (strpos(lower(p.body),lower(%s))>0) DESC NULLS LAST,f.filename,p.pos LIMIT 4) parts) a ON true
+        ORDER BY s.sent_at DESC,s.id DESC""",(chat,sources,*params,value if name=="search" else "")).fetchall()
     if len(rows)<(2 if name=="search" else 1):
         return
     evidence=[]

@@ -66,6 +66,39 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
                 dispatch(worker, payload, -7, "bot", {2}, ["2/1","3/1"], replies.append, invoke)
         self.assertEqual(replies, [{"chat_id":-7,"message_thread_id":47,"text":"합성 응답\n출처 #2"}])
 
+    def test_indexed_evidence_scope_and_cleanup(self):
+        from archive.ai import search_evidence
+        from archive.lifecycle import apply, withdraw
+        invoke=lambda *_:("fixture",{"data":[{"embedding":[1,0]}]})
+        def evidence():
+            return search_evidence(self.db,(["현장"],"attachments",""),None,None,None,invoke)
+        db=self.db
+        db.execute("INSERT INTO service_consent VALUES(-7,2,1,to_timestamp(1))")
+        for mid,author in ((1,2),(2,3)):
+            apply(db,-7,mid,1,author=author,kind="document",body="",sent_at="2025-01-01")
+            db.execute("""INSERT INTO attachment(chat,id,object_key,filename,digest,search_text)
+                VALUES(-7,%s,gen_random_uuid(),'일정.pdf','fixture',%s)""",(mid,"[PDF 3쪽]\n"+"일정 "*2500+"현장 방문"))
+        rows=evidence()
+        self.assertEqual([r["id"] for r in rows],[1])
+        self.assertIn("현장 방문",rows[0]["body"])
+        self.assertIn("[PDF 3쪽]",rows[0]["body"])
+        self.assertTrue(rows[0]["partial"])
+        db.execute("UPDATE attachment SET search_text='수정' WHERE id=1")
+        self.assertFalse(evidence())
+        db.execute("UPDATE attachment SET search_text='현장' WHERE id=1")
+        self.assertFalse(search_evidence(db,(["현장"],"attachments",""),None,None,["1/2"],invoke))
+        withdraw(db,2)
+        self.assertFalse(evidence())
+        self.assertFalse(db.execute("""SELECT 1 FROM attachment_passage p JOIN attachment a USING(object_key)
+            WHERE a.id=1""").fetchone())
+        db.execute("INSERT INTO bot_source VALUES(-7,42,'알림',to_timestamp(1),true)")
+        apply(db,-7,42,1,author=42,kind="text",body="봇현장",bot_source=True,sent_at="2025-01-01")
+        def bot():
+            return search_evidence(db,(["현장"],"messages",""),None,None,None,invoke)
+        self.assertEqual([r["id"] for r in bot()],[42])
+        db.execute("UPDATE bot_source SET allow_ai=false")
+        self.assertFalse(bot())
+
     def test_relative_day_plan_filters_before_drafting(self):
         from datetime import datetime, timedelta
         from zoneinfo import ZoneInfo

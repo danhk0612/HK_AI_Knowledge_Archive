@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from urllib.parse import urlencode, urlsplit
 
 from archive.credentials import unseal
+from archive.search import literal_matches
 from archive.consent_files import forum_topic_id, source_metadata
 
 ALIASES = {"help":"도움말", "search":"검색", "source":"원문", "today":"오늘", "ask":"질문",
@@ -87,14 +88,13 @@ def list_preview(db,chat,*,term=None,day=None):
     condition = "m.sent_at::date=%s"
     params = [chat,day]
     if term is not None:
-        condition = """(strpos(lower(m.body),lower(%s))>0 OR EXISTS (
-            SELECT 1 FROM attachment f WHERE (f.chat,f.id)=(m.chat,m.id)
-            AND strpos(lower(concat_ws(' ',f.filename,f.search_text)),lower(%s))>0))"""
-        params = [chat,term,term]
+        matches,values = literal_matches(term)
+        condition = "(m.chat,m.id) IN ("+matches+")"
+        params = [chat,*values]
     rows=db.execute(f"""SELECT m.body,m.kind,m.sent_at,
         (SELECT min(filename) FROM attachment WHERE (chat,id)=(m.chat,m.id)) filename
         FROM message m WHERE m.chat=%s AND same_telegram_group(m.origin_chat,m.chat) AND NOT m.deleted AND NOT m.desktop AND {condition}
-        ORDER BY m.sent_at DESC NULLS LAST,m.id DESC LIMIT 4""",params).fetchall()
+        ORDER BY coalesce(m.sent_at,'-infinity'::timestamptz) DESC,m.id DESC LIMIT 4""",params).fetchall()
     if not rows:
         return "채팅에 표시할 실시간 수집 자료가 없습니다."
     lines = ["• "+preview_line(row,90) for row in rows[:3]]

@@ -25,6 +25,7 @@ from archive.access import ConsentRequired, admit, eligible, require_current_mem
 from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, openai_models, refresh_analysis, request_backlog
 from archive.consent_files import collection_limits
 from archive.import_job import BACKGROUND_THRESHOLD, WORK_LOCK, enqueue
+from archive.search import literal_matches
 from archive.desktop import MAX_JSON_BYTES, MAX_MEDIA_BYTES, desktop_import
 from archive.reconnect import reconnect
 from archive.commands import ALIASES, COMMANDS
@@ -748,24 +749,26 @@ def register(app):
     def timeline_query(filters):
         where = ["NOT m.deleted"]
         params = []
-        for key, op in (("start",">="),("end","<=")):
+        for key in ("start","end"):
             if key in filters:
                 try:
                     params.append(date.fromisoformat(filters[key]))
                 except ValueError:
                     abort(400,"날짜를 확인하세요.")
-                where.append(f"m.sent_at::date {op} %s")
+                boundary = ">= %s::date" if key=="start" else "< (%s::date+1)"
+                where.append("m.sent_at IS NOT NULL AND coalesce(m.sent_at,'-infinity'::timestamptz) "+boundary)
         if "start" in filters and "end" in filters and params[0]>params[1]:
             abort(400,"시작일이 종료일보다 늦습니다.")
         if "q" in filters:
-            where.append("""(strpos(lower(m.body),lower(%s))>0 OR EXISTS(
-                SELECT 1 FROM attachment a WHERE (a.chat,a.id)=(m.chat,m.id)
-                AND strpos(lower(concat_ws(' ',a.filename,a.search_text)),lower(%s))>0))""")
-            params.extend([filters["q"]]*2)
-        for key,column in (("kind","m.kind"),("author","m.author::text")):
+            matches,values = literal_matches(filters["q"])
+            where.append("(m.chat,m.id) IN ("+matches+")")
+            params.extend(values)
+        for key,column in (("kind","m.kind"),("author","m.author")):
             if key in filters:
                 where.append(column+"=%s")
-                params.append(filters[key])
+                if key=="author" and (not re.fullmatch(r"[0-9]{1,19}",filters[key]) or int(filters[key])>=2**63):
+                    abort(400,"작성자 번호를 확인하세요.")
+                params.append(filters[key] if key!="author" else int(filters[key]))
         source = " FROM message m JOIN connection USING(chat) LEFT JOIN member_profile p ON p.id=m.author WHERE "+" AND ".join(where)
         return source,params
 
@@ -775,7 +778,8 @@ def register(app):
         page = listing_page()
         keys = ("q","kind","author","start","end","sort","size")
         filters = {key:request.args[key] for key in keys if request.args.get(key)}
-        order = {"new":"m.sent_at DESC NULLS LAST,m.id DESC","old":"m.sent_at ASC NULLS LAST,m.id ASC",
+        order = {"new":"coalesce(m.sent_at,'-infinity'::timestamptz) DESC,m.id DESC",
+                 "old":"coalesce(m.sent_at,'infinity'::timestamptz) ASC,m.id ASC",
                  "author":"p.name ASC NULLS LAST,m.author ASC NULLS LAST,m.id DESC"}
         sort = filters.get("sort","new")
         size = filters.get("size","50")
@@ -785,8 +789,25 @@ def register(app):
         source,params = timeline_query(filters)
         count = g.db.execute("SELECT count(*) n"+source,params).fetchone()["n"]
         pages = max(1,(count+size-1)//size)
+        requested_page = page
         page = min(page,pages)
-        rows = g.db.execute("""SELECT m.id,m.sent_at,m.kind,m.author,m.body,m.file_status,
+        offset = (page-1)*size
+        page_order = order[sort]
+        backwards = "before" in request.args
+        cursor = request.args.get("before" if backwards else "after",type=int)
+        if requested_page==page and cursor is not None and -(2**63)<=cursor<2**63 and sort in ("new","old"):
+            anchor = g.db.execute("SELECT sent_at FROM message WHERE chat=(SELECT chat FROM connection) AND id=%s AND NOT deleted",(cursor,)).fetchone()
+            if anchor:
+                descending = sort=="new"
+                extreme = "'-infinity'::timestamptz" if descending else "'infinity'::timestamptz"
+                op = "<" if descending != backwards else ">"
+                source += f" AND (coalesce(m.sent_at,{extreme}),m.id) {op} (coalesce(%s,{extreme}),%s)"
+                params.extend((anchor["sent_at"],cursor))
+                offset = 0
+                if backwards:
+                    page_order = page_order.replace("DESC","ASC") if descending else page_order.replace("ASC","DESC")
+        selected = "SELECT m.chat,m.id"+source+" ORDER BY "+page_order+" LIMIT %s OFFSET %s"
+        rows = g.db.execute("WITH page_keys AS MATERIALIZED ("+selected+") "+"""SELECT m.id,m.sent_at,m.kind,m.author,m.body,m.file_status,
             coalesce(p.name,m.metadata->>'sender') name,
             coalesce((SELECT CASE
                 WHEN d.version=s.version THEN CASE WHEN c.summary IS NOT NULL THEN '분석 완료' ELSE '분석할 내용 없음' END
@@ -799,13 +820,26 @@ def register(app):
                 LEFT JOIN classification c USING(chat,id) WHERE (s.chat,s.id)=(m.chat,m.id)),
                 CASE WHEN m.bot_source THEN '대상 제외 · 봇 설정' ELSE '대상 제외 · 동의 범위 밖' END) analysis_status,
             ARRAY(SELECT filename FROM attachment a WHERE (a.chat,a.id)=(m.chat,m.id) ORDER BY filename) files"""
-            +source+" ORDER BY "+order[sort]+" LIMIT %s OFFSET %s",[*params,size,(page-1)*size]).fetchall()
-        authors = g.db.execute("""SELECT m.author,coalesce(p.name,max(m.metadata->>'sender')) name FROM message m JOIN connection USING(chat)
-            LEFT JOIN member_profile p ON p.id=m.author WHERE NOT m.deleted AND m.author IS NOT NULL
-            GROUP BY m.author,p.name ORDER BY name,m.author""").fetchall()
-        kinds = g.db.execute("SELECT DISTINCT kind FROM message JOIN connection USING(chat) WHERE NOT deleted AND kind IS NOT NULL ORDER BY kind").fetchall()
+            +" FROM page_keys k JOIN message m USING(chat,id) LEFT JOIN member_profile p ON p.id=m.author ORDER BY "+order[sort],
+            [*params,size,offset]).fetchall()
+        # Jump to each distinct indexed value. The archive has one connected chat.
+        authors = g.db.execute("""WITH RECURSIVE authors(author) AS (
+            SELECT min(author) FROM message WHERE NOT deleted
+            UNION ALL SELECT (SELECT min(m.author) FROM message m WHERE NOT deleted AND m.author>a.author)
+            FROM authors a WHERE a.author IS NOT NULL)
+            SELECT a.author,coalesce(p.name,(SELECT m.metadata->>'sender' FROM message m
+                WHERE NOT m.deleted AND m.author=a.author AND m.metadata->>'sender' IS NOT NULL
+                ORDER BY m.id DESC LIMIT 1)) name
+            FROM authors a LEFT JOIN member_profile p ON p.id=a.author
+            WHERE a.author IS NOT NULL ORDER BY name,a.author""").fetchall()
+        kinds = g.db.execute("""WITH RECURSIVE kinds(kind) AS (
+            SELECT min(kind) FROM message WHERE NOT deleted
+            UNION ALL SELECT (SELECT min(m.kind) FROM message m WHERE NOT deleted AND m.kind>k.kind)
+            FROM kinds k WHERE k.kind IS NOT NULL)
+            SELECT kind FROM kinds WHERE kind IS NOT NULL ORDER BY kind""").fetchall()
         return render_template("timeline.html",rows=rows,authors=authors,kinds=kinds,page=page,pages=pages,
-                               size=size,sort=sort,count=count,more=page<pages,filters=filters)
+                               size=size,sort=sort,count=count,more=page<pages,filters=filters,next_filters=(dict(filters,after=rows[-1]["id"]) if rows and sort in ("new","old") else filters),
+                               prev_filters=(dict(filters,before=rows[0]["id"]) if rows and sort in ("new","old") else filters))
 
     @app.post("/archive/delete")
     @authenticated
@@ -911,19 +945,20 @@ def register(app):
             except ValueError:
                 abort(400,"검색 날짜를 확인하세요.")
         filters = {k: request.args[k] for k in ("q", "kind", "topic", "date", "tag") if request.args.get(k)}
+        matches,values = literal_matches(filters["q"]) if "q" in filters else ("",[])
+        search_filter = " AND (m.chat,m.id) IN ("+matches+")" if matches else ""
         rows = g.db.execute(
-            """SELECT m.*, t.name topic, f.filenames FROM message m
+            """WITH page_keys AS MATERIALIZED (SELECT m.chat,m.id,t.name topic FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
-            LEFT JOIN (
-                SELECT chat,id,string_agg(filename,E'\\n' ORDER BY filename) filenames,string_agg(search_text,' ') document_text
-                FROM attachment GROUP BY chat,id
-            ) f ON f.chat=m.chat AND f.id=m.id
-            WHERE NOT deleted AND strpos(lower(concat_ws(E'\\n',m.body,f.filenames,f.document_text)),lower(%s))>0
+            WHERE NOT m.deleted"""+search_filter+"""
             AND (%s='' OR kind=%s) AND (%s='' OR t.name=%s)
-            AND (nullif(%s,'')::date IS NULL OR sent_at::date=nullif(%s,'')::date)
-            AND (%s='' OR %s=ANY(t.tags)) ORDER BY sent_at DESC NULLS LAST,id DESC LIMIT 101 OFFSET %s""",
+            AND (nullif(%s,'')::date IS NULL OR m.sent_at::date=nullif(%s,'')::date)
+            AND (%s='' OR %s=ANY(t.tags)) ORDER BY coalesce(m.sent_at,'-infinity'::timestamptz) DESC,m.id DESC LIMIT 101 OFFSET %s)
+            SELECT m.*,k.topic,(SELECT string_agg(filename,E'\n' ORDER BY filename) FROM attachment a
+                WHERE (a.chat,a.id)=(m.chat,m.id)) filenames FROM page_keys k JOIN message m USING(chat,id)
+            ORDER BY coalesce(m.sent_at,'-infinity'::timestamptz) DESC,m.id DESC""",
             (
-                request.args.get("q", ""),
+                *values,
                 *(
                     v
                     for key in ("kind", "topic", "date", "tag")
