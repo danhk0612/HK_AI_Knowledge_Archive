@@ -4,7 +4,8 @@
 <h1>자료실</h1>
 <form method="get" role="search">
   <div class="search"><label class="field">검색어<input type="search" name="q" value="{{ request.args.get('q','') }}"></label><button class="primary">검색</button></div>
-  <div class="filters">{% for key,label in [('kind','자료 유형'),('topic','주제'),('tag','태그'),('date','날짜')] %}
+  <small>공백은 모두 포함, <code>"구글 현장"</code>은 정확한 문구, <code>구글 OR 네이버</code>는 둘 중 하나, <code>-광고</code>는 제외입니다.</small>
+<div class="filters">{% for key,label in [('kind','자료 유형'),('topic','주제'),('tag','태그'),('date','날짜')] %}
     <label class="field">{{ label }}<input type="{{ 'date' if key == 'date' else 'text' }}" name="{{ key }}" {% if key != 'date' %}list="options-{{ key }}"{% endif %} value="{{ request.args.get(key,'') }}"></label>
   {% endfor %}</div>
   <datalist id="options-topic">{% for t in topics %}<option value="{{ t.name }}">{% endfor %}</datalist>

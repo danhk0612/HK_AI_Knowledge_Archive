@@ -25,7 +25,7 @@ from archive.access import ConsentRequired, admit, eligible, require_current_mem
 from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, openai_models, refresh_analysis, request_backlog
 from archive.consent_files import collection_limits
 from archive.import_job import BACKGROUND_THRESHOLD, WORK_LOCK, enqueue
-from archive.search import literal_matches
+from archive.search import SearchSyntax, parse_search, search_condition
 from archive.desktop import MAX_JSON_BYTES, MAX_MEDIA_BYTES, desktop_import
 from archive.reconnect import reconnect
 from archive.commands import ALIASES, COMMANDS
@@ -71,6 +71,13 @@ def listing_page():
     if not 1 <= page <= 2**31 - 1:
         abort(400)
     return page
+
+
+def web_search_condition(text):
+    try:
+        return search_condition(parse_search(text))
+    except SearchSyntax as error:
+        abort(400, str(error))
 
 
 def register(app):
@@ -760,8 +767,8 @@ def register(app):
         if "start" in filters and "end" in filters and params[0]>params[1]:
             abort(400,"시작일이 종료일보다 늦습니다.")
         if "q" in filters:
-            matches,values = literal_matches(filters["q"])
-            where.append("(m.chat,m.id) IN ("+matches+")")
+            condition,values = web_search_condition(filters["q"])
+            where.append(condition)
             params.extend(values)
         for key,column in (("kind","m.kind"),("author","m.author")):
             if key in filters:
@@ -945,8 +952,8 @@ def register(app):
             except ValueError:
                 abort(400,"검색 날짜를 확인하세요.")
         filters = {k: request.args[k] for k in ("q", "kind", "topic", "date", "tag") if request.args.get(k)}
-        matches,values = literal_matches(filters["q"]) if "q" in filters else ("",[])
-        search_filter = " AND (m.chat,m.id) IN ("+matches+")" if matches else ""
+        condition,values = web_search_condition(filters["q"]) if "q" in filters else ("",[])
+        search_filter = " AND "+condition if condition else ""
         rows = g.db.execute(
             """WITH page_keys AS MATERIALIZED (SELECT m.chat,m.id,t.name topic FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic

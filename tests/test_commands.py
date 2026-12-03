@@ -114,7 +114,7 @@ class Commands(ArchiveFixture,unittest.TestCase):
             dispatch(db,json.dumps([name,7,7,100,value]),7,"bot",{7},versions,replies.append,model)
         run("search","견적",["1/1"])
         model.assert_not_called()
-        run("search","견적",allowed)
+        run("search",'"견적 1" OR 견적 -"견적 1" -회의',allowed)
         sources=json.loads(model.call_args.args[1]["messages"][1]["content"])["sources"]
         self.assertEqual([s["id"] for s in sources],[2,1])
         self.assertIn("검색 결과 비교",replies[-1]["text"])

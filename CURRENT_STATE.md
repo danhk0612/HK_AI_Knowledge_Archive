@@ -122,3 +122,4 @@ NAS 격리 PostgreSQL과 외부 네트워크가 차단된 새 이미지에서 �
 - 격리 PostgreSQL에서 저장소 루트를 기준으로 `PYTHONPATH=. python tests/benchmark_search.py`를 실행한다. 10만 건에서 20회 측정한 목록·다음 페이지 p95는 58.6·58.3ms, 1,700페이지 직접 이동은 101.6ms, 두 글자·긴 검색어는 198.8·53.7ms였다. 네트워크와 외부 인증·AI API 시간은 제외했다.
 - 같은 시험에서 메시지 색인 크기는 10.0MiB에서 26.9MiB, 3천 건 SQL 일괄 입력은 155.8ms에서 701.5ms가 됐다. 첨부가 많은 실제 가져오기의 비용은 파일 구성에 따라 달라진다.
 - 외부 모델을 대체한 근거 검색 시험은 상위 8개에 정답이 들어간 경우가 30/30건이었고 p95는 660ms였다. 합성 64차원 벡터 1만 개에서 질문 30개 처리 시간은 정확 검색 223.8ms, HNSW 37.3ms였고 상위 10개 일치율은 91.3%였다.
+- 전체 채팅·자료실·Telegram 검색에서 공백(모두 포함), 큰따옴표(구문), 대문자 OR(어느 한 조건), 앞의 빼기 기호(제외)를 조합한다. 메시지 본문과 첨부에서 각각 다른 조건을 충족할 수 있다. 격리 시험 `test_features.Features.test_search_operators`와 `test_commands.Commands.test_overview_scope_and_change_during_generation`으로 검색 결과와 AI 추가 답변의 자료 범위를 확인한다.

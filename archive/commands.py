@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from urllib.parse import urlencode, urlsplit
 
 from archive.credentials import unseal
-from archive.search import literal_matches
+from archive.search import SearchSyntax, parse_search, search_condition
 from archive.consent_files import forum_topic_id, source_metadata
 
 ALIASES = {"help":"도움말", "search":"검색", "source":"원문", "today":"오늘", "ask":"질문",
@@ -88,8 +88,7 @@ def list_preview(db,chat,*,term=None,day=None):
     condition = "m.sent_at::date=%s"
     params = [chat,day]
     if term is not None:
-        matches,values = literal_matches(term)
-        condition = "(m.chat,m.id) IN ("+matches+")"
+        condition,values = search_condition(parse_search(term))
         params = [chat,*values]
     rows=db.execute(f"""SELECT m.body,m.kind,m.sent_at,
         (SELECT min(filename) FROM attachment WHERE (chat,id)=(m.chat,m.id)) filename
@@ -130,8 +129,16 @@ def handle_command(db,msg,send):
         send_text(send,msg,"/질문 뒤에 질문을 입력하세요. 자료 하나를 지정하려면 그 메시지에 답장하세요.")
     elif name=="search":
         if arg:
-            term=arg[:500]
-            link("전체 검색 결과","/timeline",preview="검색 결과\n"+list_preview(db,chat,term=term),q=term)
+            term=arg
+            if len(term)>500:
+                send_text(send,msg,"검색어는 500자 이내로 입력하세요.")
+                return True
+            try:
+                preview=list_preview(db,chat,term=term)
+            except SearchSyntax as error:
+                send_text(send,msg,str(error))
+                return True
+            link("전체 검색 결과","/timeline",preview="검색 결과\n"+preview,q=term)
             request_overview(db,msg,name,term)
         else:
             send_text(send,msg,"예: /검색 견적서")

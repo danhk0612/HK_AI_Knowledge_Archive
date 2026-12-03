@@ -412,6 +412,30 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertLess(oldest.index('href="/source/1"'),oldest.index('href="/source/3"'))
             self.assertEqual(client.get("/timeline?sort=bad").status_code,400)
 
+    def test_search_operators(self):
+        from archive.commands import list_preview
+        for mid,body in enumerate(("구글 서울 현장","구글 현장","네이버 점검","구글 현장 광고","구글 문서"),1):
+            apply(self.db,-7,mid,1,author=71,kind="text",body=body,sent_at="2026-11-01")
+        self.db.execute("""INSERT INTO attachment(chat,id,object_key,filename,digest,search_text)
+            VALUES(-7,5,gen_random_uuid(),'공정표.pdf','test','현장 점검')""")
+        admit(self.db,71)
+        with (app.test_client() as client,patch("archive.views.connect",lambda: contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            with client.session_transaction() as session:
+                session.update(uid=71,csrf="test")
+            for path in ("/timeline","/library"):
+                for query,expected in (("구글 현장 -광고",{1,2,5}),('"구글 현장" -광고 OR 네이버 점검',{2,3}),
+                                       ('-"구글 현장"',{1,3,5})):
+                    res=client.get(path,query_string={"q":query,"kind":"text"})
+                    self.assertEqual(res.status_code,200)
+                    self.assertEqual(set(map(int,re.findall(r'href="/source/(\d+)"',res.get_data(as_text=True)))),expected)
+                self.assertEqual(client.get(path,query_string={"q":"구글 OR"}).status_code,400)
+                self.assertEqual(client.get(path,query_string={"q":'"현장'}).status_code,400)
+        preview=list_preview(self.db,-7,term='"구글 현장" -광고 OR 네이버 점검')
+        self.assertEqual(preview.count("•"),2)
+        self.assertIn("네이버 점검",preview)
+        self.assertNotIn("광고",preview)
+
     def test_timeline_author_link_and_analysis(self):
         for mid,author in ((1,71),(2,71),(3,72)):
             apply(self.db,-7,mid,1,author=author,body="meeting",sent_at="2026-11-01")
