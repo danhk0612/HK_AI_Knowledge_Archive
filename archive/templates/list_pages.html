@@ -1,7 +1,9 @@
 {% if page > 1 or more %}
-<nav aria-label="목록 페이지">
-  {% if page > 1 %}<a rel="prev" href="{{ url_for(request.endpoint, page=page-1, **(prev_filters|default(filters))) }}">이전 페이지</a>{% endif %}
-  <span aria-current="page">{{ page }}페이지</span>
-  {% if more %}<a rel="next" href="{{ url_for(request.endpoint, page=page+1, **(next_filters|default(filters))) }}">다음 페이지</a>{% endif %}
+<nav class="pagination" aria-label="목록 페이지">
+  {% if page > 1 %}<a rel="prev" href="{{ url_for(request.endpoint, page=page-1, **(prev_filters|default(filters))) }}" aria-label="이전 페이지"><span aria-hidden="true">‹</span> 이전</a>
+  {% else %}<span aria-disabled="true"><span aria-hidden="true">‹</span> 이전</span>{% endif %}
+  <span aria-current="page">{{ page }}{% if pages is defined %} / {{ pages }}{% else %}페이지{% endif %}</span>
+  {% if more %}<a rel="next" href="{{ url_for(request.endpoint, page=page+1, **(next_filters|default(filters))) }}" aria-label="다음 페이지">다음 <span aria-hidden="true">›</span></a>
+  {% else %}<span aria-disabled="true">다음 <span aria-hidden="true">›</span></span>{% endif %}
 </nav>
 {% endif %}

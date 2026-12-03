@@ -20,6 +20,12 @@ nav { display:grid; gap:4px }
 nav a { display:block; padding:8px 12px; color:var(--fg); text-decoration:none; border-inline-start:3px solid transparent }
 nav a[aria-current] { background:var(--active); color:var(--accent); border-color:var(--accent); font-weight:650 }
 .account { margin-top:auto }
+.pagination { display:flex; justify-content:center; align-items:center; gap:8px; margin:16px 0 24px }
+.pagination > * { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:0 12px; border:1px solid var(--control); border-radius:5px; background:var(--surface); white-space:nowrap }
+.pagination a { color:var(--accent); font-weight:600; text-decoration:none }
+.pagination a:hover { background:var(--active); border-color:var(--accent) }
+.pagination [aria-current] { background:var(--accent); border-color:var(--accent); color:white; font-weight:650 }
+.pagination [aria-disabled] { color:var(--muted); background:var(--subtle); border-color:var(--line) }
 main { min-width:0; max-width:1152px; width:100%; padding:40px clamp(20px,4vw,64px) 64px }
 h1,h2,h3 { line-height:1.4; font-weight:650 }
 h1 { font-size:24px; margin:0 0 24px } h2 { font-size:19px; margin:32px 0 12px } h3 {font-size:16px}
