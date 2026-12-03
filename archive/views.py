@@ -22,7 +22,7 @@ from flask import (
 )
 
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
-from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, refresh_analysis, request_backlog
+from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, openai_models, refresh_analysis, request_backlog
 from archive.desktop import desktop_import
 from archive.reconnect import reconnect
 from archive.commands import ALIASES, COMMANDS
@@ -32,6 +32,15 @@ from archive.setup import pair_chat, bot_form, digest, oidc_form, telegram
 from archive.lifecycle import FILES, LOCK, withdraw
 from archive.topics import change_topic
 from archive.transfer import export_zip, import_zip, date_range
+
+
+MODEL_ROLES = {
+    "embedding": ("의미 검색", "원문을 검색용 벡터로 변환합니다. 임베딩 모델을 선택하세요."),
+    "summary": ("자료 요약", "원문을 요약하고 주제별로 정리합니다. 텍스트 생성 모델을 선택하세요."),
+    "web_chat": ("웹 질의응답", "웹에서 아카이브 자료를 근거로 질문에 답합니다."),
+    "telegram_chat": ("텔레그램 질의응답", "텔레그램에서 질문에 답하고 검색 결과와 브리핑을 정리합니다."),
+    "vision": ("이미지 분석", "첨부 이미지에서 내용을 읽습니다. 이미지 입력을 지원하는 모델을 선택하세요."),
+}
 
 
 def listing_page():
@@ -390,6 +399,16 @@ def register(app):
         response.cache_control.no_store = True
         return response
 
+    @app.get("/admin/openai-models")
+    @authenticated
+    def admin_openai_models():
+        if not g.is_admin:
+            abort(403)
+        try:
+            return {"models": openai_models(g.db)}
+        except Unavailable as error:
+            return {"error": str(error)}, 503
+
     @app.route("/admin", methods=["GET", "POST"])
     @authenticated
     def admin():
@@ -546,13 +565,7 @@ def register(app):
                     "UPDATE retention SET days=%s", (int(days) if days else None,)
                 )
                 return redirect(url_for("admin"))
-            if form["role"] not in (
-                "embedding",
-                "summary",
-                "web_chat",
-                "telegram_chat",
-                "vision",
-            ):
+            if form["role"] not in MODEL_ROLES:
                 abort(400)
             gateway = form.get("gateway", "openrouter")
             provider = (
@@ -589,7 +602,7 @@ def register(app):
             refresh_analysis(g.db)
             return redirect(url_for("admin"))
         return render_template(
-            "admin.html",
+            "admin.html", model_roles=MODEL_ROLES,
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
             outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
             receiver_status=g.db.execute("""SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory'

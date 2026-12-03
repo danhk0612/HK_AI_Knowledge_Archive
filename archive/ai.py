@@ -26,6 +26,38 @@ def has_key(settings):
             (settings["key_source"] == "environment" and bool(os.getenv(f"{settings['gateway'].upper()}_API_KEY"))))
 
 
+def gateway_key(settings):
+    if settings["key_source"] == "web":
+        return unseal(settings["secret"])["key"]
+    if settings["key_source"] == "environment":
+        return os.getenv(f"{settings['gateway'].upper()}_API_KEY")
+    return None
+
+
+def openai_models(db):
+    settings = gateway_settings(db, "openai")
+    if not settings["enabled"] or not has_key(settings):
+        raise Unavailable("AI 연결에서 OpenAI 공식 API 키를 설정하고 연결 사용을 저장하세요.")
+    try:
+        response = requests.get("https://api.openai.com/v1/models",
+                                headers={"Authorization": "Bearer " + gateway_key(settings)},
+                                timeout=(3, 8), allow_redirects=False)
+        if response.status_code in (401, 403):
+            raise Unavailable("OpenAI 키와 모델 목록 조회 권한을 확인하세요.")
+        if response.status_code != 200:
+            raise Unavailable("OpenAI 모델 목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요.")
+        data = response.json()["data"]
+        if not isinstance(data, list):
+            raise ValueError
+        models = sorted({item["id"] for item in data if isinstance(item, dict)
+                         and isinstance(item.get("id"), str) and item["id"]})
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        raise Unavailable("OpenAI 모델 목록을 확인할 수 없습니다. 연결을 확인하고 다시 시도하세요.") from None
+    if not models:
+        raise Unavailable("이 API 키로 조회할 수 있는 모델이 없습니다.")
+    return models
+
+
 def configure_gateway(db, gateway, enabled, action, key):
     db.execute("SELECT pg_advisory_xact_lock(897665)")
     settings = gateway_settings(db, gateway)
@@ -101,8 +133,7 @@ def call(role, payload):
         settings = gateway_settings(db, gateway)
         if not settings["enabled"] or not has_key(settings):
             raise Unavailable("선택한 AI 연결이 꺼져 있거나 API 키가 없습니다.")
-        key = (unseal(settings["secret"])["key"] if settings["key_source"] == "web"
-               else os.environ[f"{gateway.upper()}_API_KEY"])
+        key = gateway_key(settings)
         policy, entry = reserve(db, role)
     endpoint = "embeddings" if role == "embedding" else "chat/completions"
     data = {**payload, "model": policy["model"]}

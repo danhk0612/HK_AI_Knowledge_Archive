@@ -6,6 +6,8 @@
   color:var(--fg); background:var(--bg); font-variant-numeric:tabular-nums;
 }
 * { box-sizing:border-box }
+[hidden] { display:none !important }
+#openai-model > small { display:block; margin:8px 0 }
 body { margin:0; overflow-wrap:anywhere; word-break:keep-all }
 a { color:var(--accent); text-underline-offset:.18em }
 a:hover { color:var(--hover) }

@@ -67,6 +67,28 @@ class Gateways(ArchiveFixture, unittest.TestCase):
             self.assertIsNone(self.db.execute("SELECT secret FROM ai_gateway").fetchone()["secret"])
             self.assertEqual(self.post.call_count,1)
 
+    def test_openai_catalog_uses_admin_key_only(self):
+        with (app.test_client() as browser, patch("archive.views.connect", lambda: nullcontext(self.db)),
+              patch("archive.views.require_current_member") as member, patch("archive.ai.requests.get") as get):
+            with browser.session_transaction() as session:
+                session.update(uid=71, csrf="fixture")
+            path = "/admin/openai-models"
+            member.return_value = False
+            self.assertEqual(browser.get(path).status_code, 403)
+            member.return_value = True
+            configure_gateway(self.db, "openai", False, "environment", "")
+            self.assertEqual(browser.get(path).status_code, 503)
+            get.assert_not_called()
+            configure_gateway(self.db, "openai", True, "environment", "")
+            get.return_value.status_code = 200
+            get.return_value.json.return_value = {"data": [{"id":"model-b"}, {"id":"model-a"}, {"id":"model-b"}]}
+            self.assertEqual(browser.get(path).json, {"models":["model-a", "model-b"]})
+            self.assertEqual(get.call_args.args, ("https://api.openai.com/v1/models",))
+            self.assertEqual(get.call_args.kwargs["headers"]["Authorization"], "Bearer direct-fixture")
+            get.return_value.status_code = 401
+            self.assertIn("조회 권한", browser.get(path).json["error"])
+            self.post.assert_not_called()
+
     def test_backlog_manual_and_automatic_resume(self):
         db = self.db
         db.execute("INSERT INTO service_consent VALUES(-7,71,1,'2026-10-01')")
