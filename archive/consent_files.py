@@ -15,8 +15,19 @@ def eligible_source(msg):
             and not msg.get("auto_delete_in", 0))
 
 
+def forum_topic_id(msg):
+    topic = msg.get("topic_id") or {}
+    number = topic.get("forum_topic_id")
+    if topic.get("@type") == "messageTopicForum" and type(number) is int and number > 1:
+        return number
+    return None
+
+
 def source_metadata(msg):
     metadata = {}
+    topic = forum_topic_id(msg)
+    if topic:
+        metadata["message_thread_id"] = topic
     if msg.get("edit_date"):
         metadata["edit_date"] = msg["edit_date"]
     if msg.get("media_album_id") not in (None, 0, "0"):

@@ -139,6 +139,18 @@ def publish_overview(db, payload, chat, authors, sources, post, invoke):
 
 
 def dispatch(db, payload, chat, username, authors, sources, post, invoke=call):
+    if payload.startswith("topic/"):
+        _, topic, payload = payload.split("/", 2)
+        topic_id = int(topic)
+        if topic_id <= 1:
+            return
+        publish = post
+
+        def post_to_topic(reply):
+            publish({**reply, "message_thread_id": topic_id})
+
+        post = post_to_topic
+
     if sources and db.execute("SELECT 1 FROM telegram_group_history LIMIT 1").fetchone():
         sources=[row["key"] for row in db.execute("""SELECT concat(id,'/',version) AS key FROM message
             WHERE chat=%s AND same_telegram_group(origin_chat,chat) AND concat(id,'/',version)=ANY(%s::text[])""",(chat,list(sources)))]

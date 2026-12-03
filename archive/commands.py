@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from urllib.parse import urlencode, urlsplit
 
 from archive.credentials import unseal
-from archive.consent_files import source_metadata
+from archive.consent_files import forum_topic_id, source_metadata
 
 ALIASES = {"help":"도움말", "search":"검색", "source":"원문", "today":"오늘", "ask":"질문",
            "summary":"요약", "digest":"브리핑", "status":"상태", "connect":"연결",
@@ -38,13 +38,15 @@ def web_link(db,path,**query):
     return f"https://{site.netloc}{path}" + ("?"+urlencode(query) if query else "")
 
 
-def send_text(send, chat, text, *, button=None, url=None):
+def send_text(send, msg, text, *, button=None, url=None):
     markup = {}
     if button and url:
         markup["reply_markup"] = {"@type":"replyMarkupInlineKeyboard","rows":[[
             {"@type":"inlineKeyboardButton","text":button,"type":{"@type":"inlineKeyboardButtonTypeUrl","url":url}}
         ]]}
-    send("sendMessage", chat_id=chat, **markup, input_message_content={
+    if forum_topic_id(msg):
+        markup["topic_id"] = msg["topic_id"]
+    send("sendMessage", chat_id=msg["chat_id"], **markup, input_message_content={
         "@type":"inputMessageText","text":{"@type":"formattedText","text":text}
     })
 
@@ -54,10 +56,17 @@ def worker_online(db):
         AND objid=897668 AND objsubid=1 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())""").fetchone()
 
 
+def notify_question(db, msg, payload):
+    topic = forum_topic_id(msg)
+    if topic:
+        payload = f"topic/{topic}/{payload}"
+    db.execute("SELECT pg_notify('telegram_question',%s)", (payload,))
+
+
 def request_overview(db,msg,name,value):
     if worker_online(db):
         payload=json.dumps([name,msg["chat_id"],msg["sender_id"]["user_id"],msg["date"],value],ensure_ascii=False)
-        db.execute("SELECT pg_notify('telegram_question',%s)",(payload,))
+        notify_question(db,msg,payload)
 
 
 def excerpt(text, limit):
@@ -108,24 +117,24 @@ def handle_command(db,msg,send):
     actor = msg["sender_id"]["user_id"]
     def link(label,path,*,preview=None,**query):
         url = web_link(db,path,**query)
-        send_text(send,chat,preview or (label if url else "웹 주소를 확인할 수 없습니다."),button=label,url=url)
+        send_text(send,msg,preview or (label if url else "웹 주소를 확인할 수 없습니다."),button=label,url=url)
     if name=="help":
-        send_text(send,chat,"\n".join(f"/{key} · /{ALIASES[key]} — {value}" for key,value in COMMANDS.items()),
+        send_text(send,msg,"\n".join(f"/{key} · /{ALIASES[key]} — {value}" for key,value in COMMANDS.items()),
                   button="전체 사용법",url=web_link(db,"/telegram-guide"))
     elif name=="ask":
         if msg.get("reply_to") and not (source_metadata(msg) or {}).get("reply_id"):
-            send_text(send,chat,"연결된 대화에 있는 원문에 답장하세요.")
+            send_text(send,msg,"연결된 대화에 있는 원문에 답장하세요.")
             return True
         if arg:
             return False
-        send_text(send,chat,"/질문 뒤에 질문을 입력하세요. 자료 하나를 지정하려면 그 메시지에 답장하세요.")
+        send_text(send,msg,"/질문 뒤에 질문을 입력하세요. 자료 하나를 지정하려면 그 메시지에 답장하세요.")
     elif name=="search":
         if arg:
             term=arg[:500]
             link("전체 검색 결과","/timeline",preview="검색 결과\n"+list_preview(db,chat,term=term),q=term)
             request_overview(db,msg,name,term)
         else:
-            send_text(send,chat,"예: /검색 견적서")
+            send_text(send,msg,"예: /검색 견적서")
     elif name in ("today","digest"):
         today = db.execute("SELECT CURRENT_DATE AS day").fetchone()["day"]
         if name=="today" or arg in ("","오늘","today"):
@@ -136,7 +145,7 @@ def handle_command(db,msg,send):
             try:
                 day=date.fromisoformat(arg)
             except ValueError:
-                send_text(send,chat,"예: /브리핑 어제 또는 /digest 2026-12-03")
+                send_text(send,msg,"예: /브리핑 어제 또는 /digest 2026-12-03")
                 return True
         preview=list_preview(db,chat,day=day)
         if name=="digest" and db.execute("""SELECT 1 FROM discussion WHERE day=%s UNION ALL
@@ -153,7 +162,7 @@ def handle_command(db,msg,send):
             ai=db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]
             link("관리자 운영 상태","/admin",preview="Telegram 수신 중 · AI 자동 처리 "+("준비됨" if ai else "대기 중"))
         else:
-            send_text(send,chat,"아카이브 관리자 전용 명령입니다.")
+            send_text(send,msg,"아카이브 관리자 전용 명령입니다.")
     elif name in ("source","summary"):
         mid=(source_metadata(msg) or {}).get("reply_id")
         row=db.execute("""SELECT m.version,c.summary,m.desktop,m.body,m.kind,m.sent_at,
@@ -161,21 +170,20 @@ def handle_command(db,msg,send):
             FROM message m LEFT JOIN classification c USING(chat,id)
             WHERE m.chat=%s AND m.id=%s AND NOT m.deleted""",(chat,mid)).fetchone() if mid else None
         if not mid:
-            send_text(send,chat,"대상 메시지에 답장으로 명령을 보내세요.")
+            send_text(send,msg,"대상 메시지에 답장으로 명령을 보내세요.")
         elif not row:
-            send_text(send,chat,"이 메시지의 보관본을 찾을 수 없습니다.")
+            send_text(send,msg,"이 메시지의 보관본을 찾을 수 없습니다.")
         elif name=="source":
             preview="가져온 자료입니다. 웹에서 원문을 확인하세요." if row["desktop"] else preview_line(row,300)
             link("원문 열기",f"/source/{mid}",preview=preview)
         elif worker_online(db):
-            db.execute("SELECT pg_notify('telegram_question',%s)",
-                       (f"summary/{chat}/{actor}/{mid}/{row['version']}",))
+            notify_question(db,msg,f"summary/{chat}/{actor}/{mid}/{row['version']}")
         elif row["summary"]:
             link("보관된 요약 열기",f"/source/{mid}",preview="이 원문에는 저장된 AI 요약이 있습니다. 회원 화면에서 확인하세요.")
         else:
             notice="저장된 요약이 없고 Telegram AI 연결이 꺼져 있습니다."
             if not row["desktop"]:
                 notice+="\n원문 일부 · "+preview_line(row,180)
-            send_text(send,chat,notice,
+            send_text(send,msg,notice,
                       button="원문 열기",url=web_link(db,f"/source/{mid}"))
     return True

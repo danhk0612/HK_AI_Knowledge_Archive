@@ -29,6 +29,7 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
         self.db.execute(sql.SQL("SET search_path TO {},public").format(schema))
         self.db.commit()
         event = {"@type":"updateNewMessage", "message":{"id":4, "chat_id":-7, "date":1,
+                 "topic_id":{"@type":"messageTopicForum","forum_topic_id":47},
                  "sender_id":{"user_id":2}, "content":{"@type":"messageText","text":{"text":"/ask 자료"}}}}
         def invoke(role, data):
             if role == "embedding":
@@ -51,13 +52,13 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
             receive_event(self.db, event, -7, None)
             self.db.commit()
             notices = list(listener.notifies(timeout=1, stop_after=1))
-            self.assertEqual([n.payload for n in notices], ["-7/4/1"])
+            self.assertEqual([n.payload for n in notices], ["topic/47/-7/4/1"])
             receive_event(self.db, event, -7, None)
             self.db.commit()
             self.assertFalse(list(listener.notifies(timeout=0.1)))
             for payload in ("-8/4/1", "-7/4/2", notices[0].payload):
                 dispatch(worker, payload, -7, "bot", {2}, ["2/1","3/1"], replies.append, invoke)
-        self.assertEqual(replies, [{"chat_id":-7,"text":"합성 응답\n출처 #2"}])
+        self.assertEqual(replies, [{"chat_id":-7,"message_thread_id":47,"text":"합성 응답\n출처 #2"}])
 
     def test_personal_offline_notice(self):
         db = self.db

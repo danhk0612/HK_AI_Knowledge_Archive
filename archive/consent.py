@@ -5,7 +5,7 @@ import os
 import requests
 
 from archive.lifecycle import LOCK, apply
-from archive.commands import handle_command, parse_command, send_text, worker_online
+from archive.commands import handle_command, notify_question, parse_command, send_text, worker_online
 from archive.consent_files import queue_file, finish_file, eligible_source, source_metadata
 
 
@@ -137,9 +137,8 @@ def receive_event(db, event, chat, send):
                 if group_text(db, msg, new=True) and not msg.get("edit_date"):
                     if command == "ask":
                         if not worker_online(db):
-                            send_text(send,chat,"Telegram AI 질문 연결이 꺼져 있습니다. 전체 채팅에서 자료를 검색할 수 있습니다.")
-                        db.execute("SELECT pg_notify('telegram_question', %s)",
-                                   (f"{chat}/{msg['id']}/{msg['date']}",))
+                            send_text(send,msg,"Telegram AI 질문 연결이 꺼져 있습니다. 전체 채팅에서 자료를 검색할 수 있습니다.")
+                        notify_question(db,msg,f"{chat}/{msg['id']}/{msg['date']}")
             elif consented_source(db,msg):
                 if not structured(db,msg,True):
                     queue_file(db, msg, send, new=True)

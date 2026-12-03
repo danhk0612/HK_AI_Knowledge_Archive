@@ -6,6 +6,7 @@
 <div class="table-wrap"><table><thead><tr><th>영어</th><th>한글</th><th>사용법</th></tr></thead><tbody>
 {% for key,label in commands.items() %}<tr><td><code>/{{ key }}</code></td><td><code>/{{ aliases[key] }}</code></td><td>{{ label }}</td></tr>{% endfor %}
 </tbody></table></div>
+<p>주제가 있는 슈퍼그룹에서는 명령을 보낸 주제에 봇이 답합니다. 검색·브리핑의 추가 답변과 AI 답변도 같은 주제에 표시됩니다. 일반 주제에서는 일반 대화로 답합니다.</p>
 <h2>자료 찾기</h2>
 <p>검색·오늘·브리핑은 대화에 최근 자료를 최대 3건까지 짧게 표시합니다. 원문 명령은 답장한 글이나 첨부 파일명을 미리 보여줍니다. Desktop에서 가져온 기록은 웹에서 확인하고, 위치·연락처는 채팅 미리보기에 유형만 표시합니다.</p>
 <p><code>/검색 견적서</code>는 본문·파일명·색인된 문서 본문을 검색합니다. <code>/오늘</code>은 아카이브 시간대의 오늘 자료를 엽니다. Telegram에서 특정 메시지를 선택해 답장으로 <code>/원문</code>을 보내면 해당 보관본과 첨부를 열 수 있습니다.</p>

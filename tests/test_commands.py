@@ -18,9 +18,11 @@ class Commands(ArchiveFixture,unittest.TestCase):
         self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(0))")
         self.db.execute("INSERT INTO message(chat,id,version,body,kind,deleted) VALUES(-7,31,1,'본문','text',false)")
         send=Mock()
-        def receive(text,reply=False):
+        def receive(text,reply=False,topic=None):
             msg={"id":51,"chat_id":-7,"date":10,"sender_id":{"user_id":7},
                  "content":{"@type":"messageText","text":{"text":text}}}
+            if topic is not None:
+                msg["topic_id"] = {"@type":"messageTopicForum","forum_topic_id":topic}
             if reply:
                 msg["reply_to"]={"@type":"messageReplyToMessage","chat_id":-7,"message_id":31}
             send.reset_mock()
@@ -33,7 +35,12 @@ class Commands(ArchiveFixture,unittest.TestCase):
             receive("/원문",True)
             self.assertEqual(url().path,"/source/31")
             self.assertIn("본문",send.call_args.kwargs["input_message_content"]["text"]["text"])
+            receive("/오늘",topic=47)
+            self.assertEqual(send.call_args.kwargs["topic_id"],{"@type":"messageTopicForum","forum_topic_id":47})
+            receive("/오늘",topic=1)
+            self.assertNotIn("topic_id",send.call_args.kwargs)
             receive("/오늘")
+            self.assertNotIn("topic_id",send.call_args.kwargs)
             self.assertEqual(parse_qs(url().query)["start"],parse_qs(url().query)["end"])
             receive("/브리핑 2026-12-03")
             self.assertEqual(parse_qs(url().query)["start"],["2026-12-03"])
