@@ -24,7 +24,7 @@ from flask import (
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
 from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, refresh_analysis, request_backlog
 from archive.desktop import desktop_import
-from archive.commands import COMMANDS
+from archive.commands import ALIASES, COMMANDS
 from archive.db import ANALYSIS_LOCK, connect
 from archive.credentials import unseal
 from archive.setup import bot_form, digest, oidc_form, telegram
@@ -159,6 +159,7 @@ def register(app):
                 save_display_name(db, actor, name)
                 db.execute("UPDATE installation SET complete=true,session_hash=NULL,code_hash=NULL,challenge=NULL")
         generation = session.get("generation",0)
+        destination = session.get("archive_destination")
         session.clear()
         session["generation"] = generation
         session["csrf"] = secrets.token_urlsafe(32)
@@ -166,6 +167,8 @@ def register(app):
             session["withdraw_uid"] = int(user_id)
             return redirect(url_for("withdraw_consent"))
         if not setup:
+            if destination:
+                session["archive_destination"] = destination
             session["join_name"] = name
             session["join_uid"] = int(user_id)
             return redirect(url_for("join"))
@@ -207,6 +210,9 @@ def register(app):
             if withdrawal and not actor:
                 actor = session.get("withdraw_uid") or session.get("join_uid")
             if not actor:
+                if request.method=="GET" and request.endpoint in ("source","timeline","summaries","admin","telegram_guide"):
+                    query={k:request.args[k][:500] for k in ("q","date","start","end") if k in request.args}
+                    session["archive_destination"]=url_for(request.endpoint,**kwargs,**query)
                 abort(401)
             if request.method == "POST" and not secrets.compare_digest(
                 session.get("csrf", "!"), request.form.get("csrf", "")
@@ -250,7 +256,7 @@ def register(app):
     @app.get("/telegram-guide")
     @authenticated
     def telegram_guide():
-        return render_template("telegram_guide.html", commands=COMMANDS)
+        return render_template("telegram_guide.html", commands=COMMANDS,aliases=ALIASES)
 
     @app.route("/join", methods=["GET","POST"])
     def join():
@@ -280,7 +286,7 @@ def register(app):
                 save_display_name(db, actor, session.pop("join_name", ""))
                 session.pop("join_uid")
                 session["uid"] = actor
-                return redirect(url_for("library"))
+                return redirect(session.pop("archive_destination",None) or url_for("library"))
             days = db.execute("SELECT days FROM retention").fetchone()["days"]
             return render_template("join.html", agreed=agreed, days=days)
 
@@ -350,7 +356,7 @@ def register(app):
                 setup_token = secrets.token_urlsafe(32)
                 state = g.db.execute("""UPDATE installation SET complete=false,chat_mode=NULL,installer_id=NULL,
                     selected_chat=NULL,telegram_credentials=NULL,oidc_credentials=NULL,pending_oidc=NULL,
-                    code_hash=NULL,session_hash=%s,challenge=NULL,challenge_until=NULL,bot_username=NULL,
+                    last_received=NULL,code_hash=NULL,session_hash=%s,challenge=NULL,challenge_until=NULL,bot_username=NULL,
                     generation=generation+1,receiver_revision=receiver_revision+1,session_revision=session_revision+1
                     RETURNING generation""",(digest(setup_token),)).fetchone()
                 session.clear()
@@ -524,6 +530,11 @@ def register(app):
             "admin.html",
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
             outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
+            receiver_status=g.db.execute("""SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory'
+                AND granted AND classid=0 AND objid=897670 AND objsubid=1
+                AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) ready,
+                (SELECT last_received FROM installation) last_received,
+                (SELECT count(*) FROM attachment WHERE search_text IS NULL) pending_files""").fetchone(),
             source_counts=g.db.execute("""SELECT count(*) total,count(*) FILTER(WHERE s.id IS NULL) excluded
                 FROM message m JOIN connection USING(chat) LEFT JOIN ai_source s ON (s.chat,s.id)=(m.chat,m.id)
                 WHERE NOT m.deleted""").fetchone(),
@@ -596,21 +607,27 @@ def register(app):
     @authenticated
     def summaries():
         page = listing_page()
+        selected = request.args.get("date")
+        if selected:
+            try:
+                selected = date.fromisoformat(selected)
+            except ValueError:
+                abort(400,"날짜를 확인하세요.")
         rows = g.db.execute("""SELECT m.*,coalesce(t.name,'미분류') topic,c.summary,
             coalesce(to_char(m.sent_at,'YYYY-MM-DD'),'날짜 미상') AS day FROM message m
             LEFT JOIN classification c USING(chat,id) LEFT JOIN topic t ON t.id=c.topic
-            WHERE NOT deleted ORDER BY m.sent_at DESC NULLS LAST,m.id DESC LIMIT 201 OFFSET %s""",
-            ((page - 1) * 200,)).fetchall()
+            WHERE NOT deleted AND (%s::date IS NULL OR m.sent_at::date=%s) ORDER BY m.sent_at DESC NULLS LAST,m.id DESC LIMIT 201 OFFSET %s""",
+            (selected,selected,(page - 1) * 200)).fetchall()
         days = [
             (day, list(items)) for day, items in groupby(rows[:200], key=lambda r: r["day"])
         ]
         discussions = g.db.execute(
-            "SELECT d.day,t.name,d.summary,ARRAY(SELECT id FROM discussion_source WHERE discussion=d.id ORDER BY id) sources FROM discussion d JOIN topic t ON t.id=d.topic ORDER BY d.day DESC,d.id DESC LIMIT 101 OFFSET %s",
-            ((page - 1) * 100,),
+            "SELECT d.day,t.name,d.summary,ARRAY(SELECT id FROM discussion_source WHERE discussion=d.id ORDER BY id) sources FROM discussion d JOIN topic t ON t.id=d.topic WHERE (%s::date IS NULL OR d.day=%s) ORDER BY d.day DESC,d.id DESC LIMIT 101 OFFSET %s",
+            (selected,selected,(page - 1) * 100),
         ).fetchall()
         return render_template(
             "summaries.html", days=days, discussions=discussions[:100], page=page,
-            more=len(rows) > 200 or len(discussions) > 100, filters={},
+            more=len(rows) > 200 or len(discussions) > 100, filters={"date":selected} if selected else {},
         )
 
     @app.get("/library")

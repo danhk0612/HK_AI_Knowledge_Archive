@@ -8,6 +8,7 @@ import requests
 
 from flask import abort, redirect, render_template, request, session, url_for
 
+from archive.commands import parse_command
 from archive.db import connect
 from archive.credentials import seal, unseal
 
@@ -29,8 +30,9 @@ def pair_chat(state):
     for update in telegram(token, "getUpdates", timeout=0):
         msg = update.get("message", {})
         chat, sender = msg.get("chat", {}), msg.get("from", {})
-        commands = ("/connect", f"/connect@{state['bot_username']}")
-        if (not state["challenge"] or msg.get("text") not in {f"{c} {state['challenge']}" for c in commands}
+        command,mention,arg = parse_command(msg.get("text",""))
+        if (not state["challenge"] or command!="connect" or arg!=state["challenge"]
+                or (mention and mention!=state["bot_username"].lower())
                 or sender.get("is_bot", True) or msg.get("sender_chat") or msg.get("forward_origin")):
             continue
         if state["chat_mode"] == "personal":

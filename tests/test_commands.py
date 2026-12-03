@@ -1,0 +1,78 @@
+import json
+import unittest
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs,urlsplit
+
+from test_archive import ArchiveFixture
+from archive.commands import ALIASES, parse_command
+from archive.consent import receive_event
+from archive.telegram import dispatch
+
+
+class Commands(ArchiveFixture,unittest.TestCase):
+    def test_navigation(self):
+        for name,alias in ALIASES.items():
+            self.assertEqual(parse_command(f"/{alias}@BoT 값"),(name,"bot","값"))
+        self.db.execute("UPDATE installation SET bot_username='ExampleBot'")
+        self.db.execute("INSERT INTO member VALUES(7,true)")
+        self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(0))")
+        self.db.execute("INSERT INTO message(chat,id,version,body,kind,deleted) VALUES(-7,31,1,'본문','text',false)")
+        send=Mock()
+        def receive(text,reply=False):
+            msg={"id":51,"chat_id":-7,"date":10,"sender_id":{"user_id":7},
+                 "content":{"@type":"messageText","text":{"text":text}}}
+            if reply:
+                msg["reply_to"]={"@type":"messageReplyToMessage","chat_id":-7,"message_id":31}
+            send.reset_mock()
+            receive_event(self.db,{"@type":"updateNewMessage","message":msg},-7,send)
+        def url():
+            return urlsplit(send.call_args.kwargs["reply_markup"]["rows"][0][0]["type"]["url"])
+        with patch.dict("os.environ",OIDC_REDIRECT_URI="https://example.org/callback"):
+            receive("/검색@examplebot 설계 & 계획")
+            self.assertEqual(parse_qs(url().query),{"q":["설계 & 계획"]})
+            receive("/원문",True)
+            self.assertEqual(url().path,"/source/31")
+            receive("/오늘")
+            self.assertEqual(parse_qs(url().query)["start"],parse_qs(url().query)["end"])
+            receive("/브리핑 2026-12-03")
+            self.assertEqual(parse_qs(url().query)["start"],["2026-12-03"])
+            self.db.execute("UPDATE message SET sent_at='2026-12-03 12:00:00' WHERE id=31")
+            self.db.execute("INSERT INTO classification(chat,id,summary) VALUES(-7,31,'저장된 요약')")
+            receive("/digest 2026-12-03")
+            self.assertEqual(url().path,"/timeline/summaries")
+            self.assertEqual(parse_qs(url().query),{"date":["2026-12-03"]})
+            receive("/상태")
+            self.assertEqual(url().path,"/admin")
+            self.db.execute("UPDATE member SET admin=false")
+            receive("/status")
+            self.assertNotIn("reply_markup",send.call_args.kwargs)
+            receive("/요약",True)
+            self.assertEqual(url().path,"/source/31")
+            receive("/검색@다른봇 단어")
+            send.assert_not_called()
+        self.assertIsNone(self.db.execute("SELECT 1 FROM message WHERE id=51").fetchone())
+
+    def test_targeted_ai(self):
+        db=self.db
+        db.execute("UPDATE connection SET chat=7")
+        db.execute("INSERT INTO service_consent VALUES(7,7,1,to_timestamp(0))")
+        db.execute("INSERT INTO collection_consent VALUES(7,7,0)")
+        db.execute("""INSERT INTO message(chat,id,version,body,author,kind,sent_at,deleted,metadata) VALUES
+            (7,31,2,'승인 문서',7,'text',to_timestamp(1),false,NULL),
+            (7,32,2,'다른 문서',7,'text',to_timestamp(1),false,NULL),
+            (7,45,3,'/질문 마감일?',7,'text',to_timestamp(2),false,'{"reply_id":31}')""")
+        model=Mock(return_value=("fixture",{"choices":[{"message":{"content":"합성 결과"}}]}))
+        replies=[]
+        def deliver(payload,allowed):
+            dispatch(db,payload,7,"bot",{7},allowed,replies.append,model)
+        deliver("7/45/3",["32/2"])
+        model.assert_not_called()
+        deliver("7/45/3",["31/2","32/2"])
+        role,payload=model.call_args.args
+        self.assertEqual(role,"telegram_chat")
+        self.assertEqual(json.loads(payload["messages"][1]["content"]),{"source":"승인 문서","question":"마감일?"})
+        deliver("summary/7/7/31/2",["31/2"])
+        self.assertEqual(model.call_args.args[0],"summary")
+        deliver("summary/7/7/31/2",["31/2"])
+        self.assertEqual(model.call_count,2)
+        self.assertIn("합성 결과",replies[-1]["text"])

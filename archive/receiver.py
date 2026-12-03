@@ -11,7 +11,7 @@ import requests
 import tdjson
 
 from archive.consent import receive_event
-from archive.commands import COMMANDS
+from archive.commands import ALIASES, COMMANDS, parse_command
 from archive.db import RECEIVER_LOCK, connect
 from archive.credentials import telegram_settings
 
@@ -166,7 +166,7 @@ def listen(chat, token, api_id, api_hash,revision,guard):
                 with connect() as db:
                     if db.execute("SELECT receiver_revision FROM installation FOR SHARE").fetchone()["receiver_revision"] == revision:
                         # Replayed setup messages must never publish a second AI question.
-                        if not event["content"].get("text",{}).get("text","").lower().startswith(("/ask","/help")):
+                        if parse_command(event["content"].get("text",{}).get("text",""))[0] in ("","consent","consent_files"):
                             receive_event(db,{"@type":"updateNewMessage","message":event},chat,send)
             request_first()
             continue
@@ -207,7 +207,7 @@ def listen(chat, token, api_id, api_hash,revision,guard):
             guard.execute("SELECT pg_advisory_lock(897670)")
             ready = True
             send("setCommands", scope={"@type":"botCommandScopeChat","chat_id":chat}, language_code="",
-                 commands=[{"@type":"botCommand","command":key,"description":value} for key,value in COMMANDS.items()])
+                 commands=[{"@type":"botCommand","command":key,"description":f"/{ALIASES[key]} · {value}"} for key,value in COMMANDS.items()])
             with connect() as db:
                 first_owner,first_ids = first_source_ids(db,chat,token)
             request_first()

@@ -85,6 +85,8 @@ services:
       TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       PYTHONDONTWRITEBYTECODE: "1"
+      PGTZ: ${TZ:-UTC}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
     volumes:
       - socket:/var/run/postgresql
       - files:/files
@@ -139,6 +141,7 @@ services:
       TELEGRAM_ASK_SOURCES: ${TELEGRAM_ASK_SOURCES:-}
     volumes:
       - socket:/var/run/postgresql
+      - files:/files:ro
     command: ["python","-m","archive.telegram"]
     restart: unless-stopped
 

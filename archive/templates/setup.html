@@ -33,7 +33,7 @@
   <button name="action" value="challenge">10분 연결 코드 발급</button>
   {% if state.challenge %}
   <p>연결할 대화에 아래 명령을 직접 보내세요.</p>
-  <code>/connect@{{ state.bot_username }} {{ state.challenge }}</code>
+  <code>/connect@{{ state.bot_username }} {{ state.challenge }}</code> 또는 <code>/연결 {{ state.challenge }}</code>
   <button name="action" value="pair">보낸 대화 확인</button>{% endif %}
 </form>
 {% if state.selected_chat %}

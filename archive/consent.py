@@ -5,7 +5,7 @@ import os
 import requests
 
 from archive.lifecycle import LOCK, apply
-from archive.commands import addressed_to_bot, send_text, show_help
+from archive.commands import handle_command, parse_command, send_text, worker_online
 from archive.consent_files import queue_file, finish_file, eligible_source, source_metadata
 
 
@@ -45,11 +45,18 @@ def group_text(db, msg, *, new, human_member=telegram_human_member):
     if not consented_source(db,msg):
         return False
     body = content["text"]["text"]
-    if body in ("/consent", "/consent_files"):
+    command,mention,arg = parse_command(body)
+    if command in ("consent","consent_files"):
+        if arg:
+            return False
+        if mention:
+            username = db.execute("SELECT bot_username FROM installation").fetchone()["bot_username"]
+            if not username or mention != username.lower():
+                return False
         if not new or msg.get("edit_date") or not human_member(chat, author):
             return False
         db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
-        table = "attachment_consent" if body == "/consent_files" else "collection_consent"
+        table = "attachment_consent" if command == "consent_files" else "collection_consent"
         db.execute(
             f"""INSERT INTO {table}(chat,author,command_id)
                SELECT %s,%s,%s WHERE NOT EXISTS (
@@ -120,16 +127,16 @@ def receive_event(db, event, chat, send):
     elif kind == "updateNewMessage":
         msg = event["message"]
         if msg["chat_id"] == chat:
+            db.execute("UPDATE installation SET last_received=clock_timestamp()")
             if msg["content"]["@type"] == "messageText":
-                if eligible_source(msg) and not msg.get("edit_date") and show_help(db,msg,send):
+                command = parse_command(msg["content"]["text"]["text"])[0]
+                if command and (not eligible_source(msg) or msg.get("edit_date")):
+                    return
+                if command and handle_command(db,msg,send):
                     return
                 if group_text(db, msg, new=True) and not msg.get("edit_date"):
-                    command = msg["content"]["text"]["text"].split(maxsplit=1)
-                    if len(command) == 2 and command[0].lower().split("@", 1)[0] == "/ask":
-                        worker = db.execute("""SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted
-                            AND classid=0 AND objid=897668 AND objsubid=1
-                            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())""").fetchone()
-                        if not worker and addressed_to_bot(db,command[0]):
+                    if command == "ask":
+                        if not worker_online(db):
                             send_text(send,chat,"Telegram AI 질문 연결이 꺼져 있습니다. 전체 채팅에서 자료를 검색할 수 있습니다.")
                         db.execute("SELECT pg_notify('telegram_question', %s)",
                                    (f"{chat}/{msg['id']}/{msg['date']}",))
@@ -152,7 +159,7 @@ def receive_event(db, event, chat, send):
                 structured(db,event,False)
             elif not queue_file(db, event, send, new=False):
                 remove_group_message(db, chat, event["id"])
-        elif not eligible_source(event) or event["content"]["text"]["text"] in ("/consent", "/consent_files"):
+        elif not eligible_source(event) or parse_command(event["content"]["text"]["text"])[0] not in ("","ask"):
             remove_group_message(db, chat, event["id"])
         elif db.execute(
             "SELECT 1 FROM collection_consent WHERE chat=%s AND author=%s AND command_id<%s",
