@@ -32,7 +32,7 @@ def telegram_human_member(chat, author):
 
 def consented_source(db, msg):
     return db.execute("""SELECT 1 FROM service_consent WHERE chat=%s AND author=%s
-                         AND terms_version=1 AND accepted_at<=to_timestamp(%s)""",
+                         AND group_accepted IS NOT NULL AND terms_version=1 AND greatest(accepted_at,group_accepted)<=to_timestamp(%s)""",
                       (msg["chat_id"],msg["sender_id"].get("user_id"),msg["date"])).fetchone()
 
 

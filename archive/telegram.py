@@ -92,7 +92,7 @@ def publish_overview(db, payload, chat, authors, sources, post, invoke):
     name,target,actor,sent,value=json.loads(payload)
     if target!=chat or name not in ("search","digest") or actor not in authors or not sources:
         return
-    consent="""SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1
+    consent="""SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND group_accepted IS NOT NULL AND terms_version=1
                AND accepted_at<=to_timestamp(%s)"""
     user=(chat,actor,sent)
     if not db.execute(consent,user).fetchone() or not telegram_human_member(chat,actor):
@@ -139,6 +139,9 @@ def publish_overview(db, payload, chat, authors, sources, post, invoke):
 
 
 def dispatch(db, payload, chat, username, authors, sources, post, invoke=call):
+    if sources and db.execute("SELECT 1 FROM telegram_group_history LIMIT 1").fetchone():
+        sources=[row["key"] for row in db.execute("""SELECT concat(id,'/',version) AS key FROM message
+            WHERE chat=%s AND same_telegram_group(origin_chat,chat) AND concat(id,'/',version)=ANY(%s::text[])""",(chat,list(sources)))]
     if payload.startswith("["):
         publish_overview(db,payload,chat,authors,sources,post,invoke)
         return
@@ -146,7 +149,7 @@ def dispatch(db, payload, chat, username, authors, sources, post, invoke=call):
         target_chat,actor,mid,version=map(int,payload.split("/")[1:])
         if target_chat!=chat or actor not in authors or not telegram_human_member(chat,actor):
             return
-        consent="SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1"
+        consent="SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND group_accepted IS NOT NULL AND terms_version=1"
         if db.execute(consent,(chat,actor)).fetchone():
             reply=source_reply(db,chat,mid,sources,None,invoke,version=version)
             if db.execute(consent,(chat,actor)).fetchone():

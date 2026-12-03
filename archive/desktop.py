@@ -10,7 +10,7 @@ from zipfile import BadZipFile, ZipFile, is_zipfile
 from werkzeug.exceptions import BadRequest
 
 from archive.credentials import telegram_settings
-from archive.reconnect import UPGRADED_MESSAGES
+from archive.reconnect import message_offset
 from archive.lifecycle import FILES, LOCK, apply
 from archive.transfer import source_chat, transfer_start
 
@@ -69,7 +69,7 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                 raise BadRequest("현재 연결된 대화를 이 파일에서 식별할 수 없습니다.")
             record, = candidates
             counts["name"] = str(record.get("name") or chat)[:160]
-            upgraded=db.execute("SELECT previous_group IS NOT NULL upgraded FROM installation").fetchone()["upgraded"]
+            offset=message_offset(db,chat)
             shared_ids = record["type"] == "private_supergroup"
             unknown = db.execute("""SELECT EXISTS(SELECT 1 FROM message WHERE chat=%s AND deleted
                 AND deleted_fingerprint IS NULL) uncertain,min(accepted_at) since
@@ -97,8 +97,8 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                     if field in row:
                         kind = category
                         metadata[category] = row[field]
-                mid = (rid << 20) + (UPGRADED_MESSAGES if upgraded and shared_ids else 0)
-                key = hashlib.sha256(json.dumps(([chat] if upgraded and shared_ids else [])+[rid,sender,ts.isoformat()],ensure_ascii=False).encode()).hexdigest()
+                mid = (rid << 20) + (offset if shared_ids else 0)
+                key = hashlib.sha256(json.dumps(([chat] if offset else [])+[rid,sender,ts.isoformat()],ensure_ascii=False).encode()).hexdigest()
                 counts["selected"] += 1
                 available = False
                 if path and include_files and archive:
@@ -117,13 +117,13 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                 if previous:
                     mid = previous["id"]
                 elif not shared_ids:
-                    erased = db.execute("""SELECT id FROM message WHERE chat=%s AND deleted AND
+                    erased = db.execute("""SELECT id FROM message WHERE chat=%s AND origin_chat=chat AND deleted AND
                         deleted_fingerprint=source_fingerprint(%s,%s,%s,%s) LIMIT 1""",
                         (chat,author,ts,kind,body)).fetchone()
                     if erased:
                         counts["excluded"] += 1
                         continue
-                    live = db.execute("""SELECT id FROM message WHERE chat=%s AND NOT desktop AND NOT deleted AND author=%s
+                    live = db.execute("""SELECT id FROM message WHERE chat=%s AND origin_chat=chat AND NOT desktop AND NOT deleted AND author=%s
                         AND sent_at=%s AND body=%s AND kind=%s LIMIT 2""",(chat,author,ts,body,kind)).fetchall()
                     if len(live)>1:
                         counts["unsupported"] += 1

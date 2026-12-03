@@ -14,7 +14,7 @@ from archive.consent import receive_event
 from archive.commands import ALIASES, COMMANDS, parse_command
 from archive.db import RECEIVER_LOCK, connect
 from archive.credentials import telegram_settings
-from archive.reconnect import UPGRADED_MESSAGES, upgraded_event
+from archive.reconnect import MESSAGE_RANGE, message_offset, upgraded_event
 
 
 def reset_tdlib_session(revision, state=Path("/state"), keys=Path("/key")):
@@ -72,8 +72,8 @@ def run_configured(settings,revision,guard):
         db.execute("INSERT INTO connection VALUES(true,%s) ON CONFLICT DO NOTHING",(chat,))
         if db.execute("SELECT chat FROM connection").fetchone()["chat"] != chat:
             raise RuntimeError("설정된 대화가 기존 연결과 다릅니다.")
-        upgraded = db.execute("SELECT previous_group IS NOT NULL upgraded FROM installation").fetchone()["upgraded"]
-    listen(chat,token,settings["api_id"],settings["api_hash"],revision,guard,upgraded)
+        offset = message_offset(db,chat)
+    listen(chat,token,settings["api_id"],settings["api_hash"],revision,guard,offset)
 
 
 def first_source_ids(db,chat,token):
@@ -102,7 +102,7 @@ def first_source_ids(db,chat,token):
     return owner["installer_id"],sorted(ids)
 
 
-def listen(chat, token, api_id, api_hash,revision,guard,upgraded=False):
+def listen(chat, token, api_id, api_hash,revision,guard,offset=0):
     os.umask(0o077)
     key_path = Path("/key/database-key")
     if not key_path.exists():
@@ -124,13 +124,13 @@ def listen(chat, token, api_id, api_hash,revision,guard,upgraded=False):
 
     def deliver(db,event):
         def archive_send(method,**params):
-            if upgraded and method=="getMessage":
+            if method=="getMessage":
                 mid=params["message_id"]
-                if not UPGRADED_MESSAGES < mid < 2**62:
+                if not offset < mid < offset+MESSAGE_RANGE:
                     return
-                params["message_id"]=mid-UPGRADED_MESSAGES
+                params["message_id"]=mid-offset
             send(method,**params)
-        receive_event(db,upgraded_event(event,chat) if upgraded else event,chat,archive_send)
+        receive_event(db,upgraded_event(event,chat,offset) if offset else event,chat,archive_send)
 
     closing = False
     def close(*_):
@@ -215,8 +215,8 @@ def listen(chat, token, api_id, api_hash,revision,guard,upgraded=False):
                     "SELECT id FROM ai_source WHERE chat=%s AND file_status='unavailable'", (chat,)
                 ):
                     mid=row["id"]
-                    if (not upgraded or mid>UPGRADED_MESSAGES) and mid<2**62:
-                        send("getMessage",chat_id=chat,message_id=mid-UPGRADED_MESSAGES if upgraded else mid)
+                    if offset < mid < offset+MESSAGE_RANGE:
+                        send("getMessage",chat_id=chat,message_id=mid-offset)
             pending.clear()
             guard.execute("SELECT pg_advisory_lock(897670)")
             ready = True

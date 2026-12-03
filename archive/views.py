@@ -28,7 +28,7 @@ from archive.reconnect import reconnect
 from archive.commands import ALIASES, COMMANDS
 from archive.db import ANALYSIS_LOCK, connect
 from archive.credentials import unseal
-from archive.setup import bot_form, digest, oidc_form, telegram
+from archive.setup import pair_chat, bot_form, digest, oidc_form, telegram
 from archive.lifecycle import FILES, LOCK, withdraw
 from archive.topics import change_topic
 from archive.transfer import export_zip, import_zip, date_range
@@ -190,7 +190,7 @@ def register(app):
             return redirect(url_for("login",purpose="recovery"))
         with connect() as db:
             db.execute("SELECT pg_advisory_xact_lock(897669)")
-            state=db.execute("SELECT generation,complete FROM installation").fetchone()
+            state=db.execute("SELECT * FROM installation").fetchone()
             if session.get("generation",0)!=state["generation"]:
                 session.clear()
                 return redirect(url_for("login",purpose="recovery"))
@@ -199,6 +199,36 @@ def register(app):
             if request.method=="POST":
                 if not secrets.compare_digest(session.get("csrf","!"),request.form.get("csrf","")):
                     abort(403)
+                action=request.form.get("action","recover")
+                if action=="move_cancel":
+                    session.pop("group_move",None)
+                    return redirect(url_for("recover_connection"))
+                if action.startswith("move_"):
+                    if state["chat_mode"]!="group" or not state["telegram_credentials"]:
+                        abort(400,"마법사에서 연결한 그룹이 필요합니다.")
+                    now=int(datetime.now(timezone.utc).timestamp())
+                    if action=="move_start":
+                        session["group_move"]={"actor":actor,"revision":state["receiver_revision"],
+                                               "expires":now+600,"code":secrets.token_urlsafe(18)}
+                        return redirect(url_for("recover_connection"))
+                    move=session.get("group_move",{})
+                    if (move.get("actor")!=actor or move.get("revision")!=state["receiver_revision"]
+                            or now>=move.get("expires",0)):
+                        abort(400,"이전 코드가 만료되었습니다. 새 코드를 발급하세요.")
+                    if action=="move_check":
+                        chat,sender=pair_chat({**state,"challenge":move["code"]})
+                        if sender!=actor or chat==state["selected_chat"]:
+                            abort(400,"새 그룹에서 로그인한 관리자 본인이 연결 명령을 보내세요.")
+                        info=telegram(unseal(state["telegram_credentials"])["token"],"getChat",chat_id=chat)
+                        session["group_move"]={**move,"target":chat,"title":info.get("title") or str(chat)}
+                        return redirect(url_for("recover_connection"))
+                    if action!="move_confirm" or not move.get("target") or request.form.get("confirm")!="yes":
+                        abort(400,"대상 그룹과 이전 범위를 확인하세요.")
+                    reconnect(db,actor,destination=move["target"],revision=move["revision"])
+                    session.pop("group_move",None)
+                    session.pop("recovery_uid",None)
+                    session["join_uid"]=actor
+                    return redirect(url_for("join"))
                 replacement=None
                 if any(request.form.get(k) for k in ("token","api_id","api_hash")):
                     _,replacement=bot_form()
@@ -206,7 +236,7 @@ def register(app):
                 session.pop("recovery_uid",None)
                 session["join_uid"]=actor
                 return redirect(url_for("join"))
-        return render_template("recover_connection.html")
+        return render_template("recover_connection.html",group=state["chat_mode"]=="group",current=state["selected_chat"],move=session.get("group_move"))
 
     @app.route("/setup/first-source",methods=["GET","POST"])
     def first_source():
@@ -295,6 +325,7 @@ def register(app):
         if not actor:
             return redirect(url_for("library" if session.get("uid") else "login"))
         with connect() as db:
+            db.execute("SELECT pg_advisory_xact_lock_shared(897669)")
             connection = db.execute("SELECT chat FROM connection").fetchone()
             if not connection:
                 abort(503, "아직 Telegram 대화가 연결되지 않았습니다.")
@@ -308,9 +339,9 @@ def register(app):
                 abort(403, "수집 동의를 철회한 계정입니다.")
             if request.method == "POST":
                 db.execute("""INSERT INTO service_consent(chat,author,terms_version) VALUES(%s,%s,1)
-                              ON CONFLICT DO NOTHING""",(chat,actor))
+                              ON CONFLICT(chat,author) DO UPDATE SET group_accepted=coalesce(service_consent.group_accepted,now())""",(chat,actor))
                 grant_collection(db, chat, actor)
-            agreed = db.execute("SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1",
+            agreed = db.execute("SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1 AND group_accepted IS NOT NULL",
                                 (chat,actor)).fetchone()
             if agreed and eligible(db,actor):
                 admit(db,actor)
@@ -377,7 +408,7 @@ def register(app):
                     g.db.execute("SELECT pg_advisory_xact_lock(%s)",(key,))
                 if not g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone():
                     abort(403)
-                for table in ("room","member","service_invite","topic","message","service_consent",
+                for table in ("telegram_group_history","room","member","service_invite","topic","message","service_consent",
                               "ingestion_cursor","connection","ai_policy","ai_limit","ai_usage","ai_gateway"):
                     g.db.execute(f"DELETE FROM {table}")
                 g.db.execute("""INSERT INTO ai_gateway(gateway,enabled,key_source)

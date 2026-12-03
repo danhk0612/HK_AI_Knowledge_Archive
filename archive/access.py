@@ -53,7 +53,7 @@ def require_current_member(db, user_id):
     if not source:
         raise Forbidden()
     verify_membership(db, source["chat"], user_id)
-    if not db.execute("SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1",
+    if not db.execute("SELECT 1 FROM service_consent WHERE chat=%s AND author=%s AND terms_version=1 AND group_accepted IS NOT NULL",
                       (source["chat"],user_id)).fetchone():
         raise ConsentRequired()
     return bool(source["admin"])

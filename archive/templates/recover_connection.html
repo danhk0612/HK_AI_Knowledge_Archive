@@ -10,4 +10,24 @@
 <label class="field">Telegram API ID<input type="number" min="1" name="api_id"></label>
 <label class="field">Telegram API 해시<input type="password" name="api_hash" autocomplete="new-password"></label></details>
 <button class="primary">연결 확인하고 복구</button></form>
+{% if group %}
+<h2>다른 비공개 그룹으로 이전</h2>
+<p>현재 연결된 그룹 ID · {{ current }}</p>
+<form method="post" class="paper editor">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+{% if move and move.target %}
+<p>새 그룹 <strong>{{ move.title }}</strong> · {{ move.target }}</p>
+<p>기존 글·첨부·회원 기록과 웹 링크가 유지됩니다. 새 그룹에서 가입 절차를 마친 회원은 과거 자료도 열람할 수 있습니다. 이전 그룹의 수신은 종료되며, 이전 뒤에 옛 그룹에서 수정하거나 삭제한 내용은 아카이브에 반영되지 않습니다. 기존 웹 초대 링크는 해제됩니다.</p>
+<label><input type="checkbox" name="confirm" value="yes" required> 이 그룹으로 이전하고 과거 자료를 공유합니다.</label>
+<button class="primary" name="action" value="move_confirm">그룹 이전 확정</button>
+{% elif move %}
+<p>새 비공개 그룹에 현재 봇을 관리자로 추가하세요. 해당 그룹의 관리자 계정으로 10분 안에 아래 명령을 직접 보내세요.</p>
+<code>/connect {{ move.code }}</code>
+<button name="action" value="move_check">대상 그룹 확인</button>
+{% else %}
+<p>연결이 끊긴 상태에서도 대상 그룹을 확인하고 자료를 이어서 사용할 수 있습니다. 새 그룹에서는 회원이 웹에서 다시 동의한 뒤 수집을 시작합니다.</p>
+{% endif %}
+<button name="action" value="move_start" formnovalidate>{{ '새 코드 발급' if move else '이전 코드 발급' }}</button>
+{% if move %}<button name="action" value="move_cancel" formnovalidate>이전 취소</button>{% endif %}
+</form>{% endif %}
 {% endblock %}

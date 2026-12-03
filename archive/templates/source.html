@@ -7,6 +7,7 @@
   {% if row.sent_at %}<time datetime="{{ row.sent_at.isoformat() }}">{{ row.sent_at.strftime('%Y.%m.%d %H:%M %Z') }}</time>{% endif %}
   <p class="meta">{{ row.kind or '유형 미상' }} · {{ row.author_name or row.author or '작성자 미상' }}
     · {% if row.topic %}<a href="{{ url_for('library',topic=row.topic) }}">{{ row.topic }}</a>{% else %}미분류{% endif %}</p>
+  {% if row.origin_chat and row.origin_chat != row.chat %}<p class="meta">이전 Telegram 그룹 · {{ row.origin_chat }}</p>{% endif %}
   {% for tag in row.tags or [] %}<a href="{{ url_for('library',tag=tag) }}">#{{ tag }}</a> {% endfor %}
   {% if row.body %}<p class="reading">{{ row.body }}</p>{% endif %}
   {% if row.desktop %}<p class="meta">Telegram Desktop에서 가져온 원문</p>{% endif %}

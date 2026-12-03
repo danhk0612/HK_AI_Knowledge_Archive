@@ -2,7 +2,7 @@
 {% block title %}시스템 관리 · 지식 아카이브{% endblock %}
 {% block content %}
 <h1>시스템 관리</h1>
-<h2>Telegram 연결</h2><p><a href="{{ url_for('recover_connection') }}">연결 점검 및 복구</a></p>
+<h2>Telegram 연결</h2><p><a href="{{ url_for('recover_connection') }}">연결 점검 · 복구 · 그룹 이전</a></p>
 <p>수신기 {{ '준비됨' if receiver_status.ready else '대기 중' }} · 마지막 수신 {{ receiver_status.last_received or '기록 없음' }} · 첨부 색인 대기 {{ receiver_status.pending_files }}건</p>
 <details class="paper"><summary>봇·API 자격 증명 다시 연결</summary>
 <p>현재 대화와 보관 자료를 유지합니다. 그룹에서는 새 봇을 먼저 관리자로 지정하세요. 개인 대화에서는 새 봇과 대화를 시작하세요.</p>
