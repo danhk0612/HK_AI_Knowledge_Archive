@@ -1,8 +1,12 @@
 import os
+from threading import local
 
 import requests
 from archive.credentials import unseal
 from werkzeug.exceptions import Conflict, Forbidden, NotFound, ServiceUnavailable
+
+
+_membership_http = local()
 
 
 def eligible(db, user_id):
@@ -29,7 +33,11 @@ def verify_membership(db, chat, user_id):
     if not token:
         raise ServiceUnavailable("그룹 가입 상태를 확인할 수 없습니다.")
     try:
-        response = requests.post(
+        if not hasattr(_membership_http, "session"):
+            _membership_http.session = requests.Session()
+        client = _membership_http.session
+        client.cookies.clear()
+        response = client.post(
             f"https://api.telegram.org/bot{token}/getChatMember",
             json={"chat_id": chat, "user_id": user_id},
             timeout=(3, 5),

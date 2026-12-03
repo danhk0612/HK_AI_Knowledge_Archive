@@ -268,7 +268,7 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             app.test_client() as client,
             patch("archive.views.connect", lambda: contextlib.nullcontext(self.db)),
             patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "fixture"}),
-            patch("archive.access.requests.post") as lookup,
+            patch("archive.access.requests.Session.post", autospec=True) as lookup,
         ):
             with client.session_transaction() as session:
                 session["uid"] = uid
@@ -285,6 +285,8 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
                     self.assertEqual(client.get("/file/00000000-0000-0000-0000-000000000001").status_code, 403)
             lookup.return_value.status_code = 503
             self.assertEqual(client.get("/admin").status_code, 503)
+            self.assertEqual(lookup.call_count, 6)
+            self.assertEqual(len({id(call.args[0]) for call in lookup.call_args_list}), 1)
 
     def test_member_withdrawal(self):
         self.event(1, author=77, body="철회할 원문", files=[("test.txt", BytesIO(b"test"))])

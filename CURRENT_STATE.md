@@ -123,3 +123,4 @@ NAS 격리 PostgreSQL과 외부 네트워크가 차단된 새 이미지에서 �
 - 같은 시험에서 메시지 색인 크기는 10.0MiB에서 26.9MiB, 3천 건 SQL 일괄 입력은 155.8ms에서 701.5ms가 됐다. 첨부가 많은 실제 가져오기의 비용은 파일 구성에 따라 달라진다.
 - 외부 모델을 대체한 근거 검색 시험은 상위 8개에 정답이 들어간 경우가 30/30건이었고 p95는 660ms였다. 합성 64차원 벡터 1만 개에서 질문 30개 처리 시간은 정확 검색 223.8ms, HNSW 37.3ms였고 상위 10개 일치율은 91.3%였다.
 - 전체 채팅·자료실·Telegram 검색에서 공백(모두 포함), 큰따옴표(구문), 대문자 OR(어느 한 조건), 앞의 빼기 기호(제외)를 조합한다. 메시지 본문과 첨부에서 각각 다른 조건을 충족할 수 있다. 격리 시험 `test_features.Features.test_search_operators`와 `test_commands.Commands.test_overview_scope_and_change_during_generation`으로 검색 결과와 AI 추가 답변의 자료 범위를 확인한다.
+- 그룹 회원 확인은 웹 처리 스레드별로 Telegram HTTPS 연결을 재사용한다. 호출마다 현재 봇 설정과 회원 상태를 확인한다. 격리 시험 `test_features.Features.test_departed_member_session`으로 같은 연결용 세션에서 연속 6회 조회, 탈퇴·추방 직후 403 및 확인 실패 시 503 응답을 검증한다.
