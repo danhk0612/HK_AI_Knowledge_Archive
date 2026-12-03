@@ -61,14 +61,14 @@
 <form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <p>이전 모델로 색인된 자료 {{ outdated.n }}건 · 재색인 대기 {{ outdated.queued }}건</p>
 <button name="action" value="reindex" {% if not analysis_control.ready or outdated.n == outdated.queued %}disabled{% endif %}>현재 모델로 재색인</button></form>
-{% for conn in gateways %}<form class="paper form-grid" method="post">
+{% for conn in gateways %}<form class="paper form-grid gateway-settings" method="post">
 <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="gateway" value="{{ conn.name }}">
-<h3>{{ 'OpenAI 공식 API' if conn.name == 'openai' else 'OpenRouter' }}</h3>
-<p>키 상태 · {{ ('웹에 저장됨' if conn.source == 'web' else '서버 환경에 설정됨') if conn.has_key else '미등록' }}</p>
-<label><input type="checkbox" name="enabled" {% if conn.enabled %}checked{% endif %}> 연결 사용</label>
+<header><div><h3>{{ 'OpenAI 공식 API' if conn.name == 'openai' else 'OpenRouter' }}</h3>
+<small>키 상태 · {{ ('웹에 저장됨' if conn.source == 'web' else '서버 환경에 설정됨') if conn.has_key else '미등록' }}</small></div>
+<label><input type="checkbox" name="enabled" {% if conn.enabled %}checked{% endif %}> 연결 사용</label></header>
 <label class="field">키 관리<select name="key_action"><option value="keep">현재 키 유지</option><option value="replace">새 키로 교체</option><option value="environment">서버 환경의 키 사용</option><option value="none">등록 해제</option></select></label>
 <label class="field">새 API 키<input type="password" name="key" autocomplete="new-password"></label>
-<button name="action" value="ai_gateway">연결 설정 저장</button></form>{% endfor %}
+<div class="actions"><button name="action" value="ai_gateway">연결 설정 저장</button></div></form>{% endfor %}
 <h2>AI 모델 및 예산</h2><p>전체 월 한도 (UTC 기준) · {{ (total.monthly_usd|string ~ ' USD') if total else '미설정' }}</p>
 {% if policies %}<div class="table-wrap"><table><thead><tr><th>역할</th><th>API 연결</th><th>모델</th><th>Provider</th><th>월 한도 (USD)</th><th>호출 예약액 (USD)</th></tr></thead><tbody>
 {% for p in policies %}<tr><td>{{ model_roles[p.role][0] }} · {{ p.role }}</td><td>{{ p.gateway }}</td><td>{{ p.model }}</td><td>{{ p.provider }}</td><td>{{ p.monthly_usd }}</td><td>{{ p.request_usd }}</td></tr>{% endfor %}

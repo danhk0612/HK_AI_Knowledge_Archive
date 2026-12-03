@@ -65,6 +65,12 @@ table { width:100%; border-collapse:collapse; text-align:start }
 th,td { padding:9px 12px; border-bottom:1px solid var(--line); text-align:start; vertical-align:top }
 th { color:var(--muted); font-size:13px; background:var(--subtle) }
 .form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:16px }
+.gateway-settings > header { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px }
+.gateway-settings > header > div { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px }
+@media(min-width:768px) { .gateway-settings .field :is(select,input) { min-height:40px } }
+.gateway-settings h3 { margin:0 }
+.gateway-settings > header label { display:inline-flex; align-items:center; gap:8px; min-height:36px }
+.gateway-settings > header input { margin:0 }
 #model-policy { align-items:start }
 #model-policy > div { min-width:0 }
 #role-description, #openai-model > small { display:block; margin-top:8px }
