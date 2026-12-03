@@ -6,11 +6,13 @@
 
 ## 처음 설치하기
 
-Linux/amd64 서버에 Git, OpenSSL, Docker Engine과 Compose v2를 준비합니다. Telegram 로그인에는 브라우저에서 접근할 수 있는 HTTPS 도메인이 필요합니다.
+Linux/amd64 서버에 curl, tar, OpenSSL, Docker Engine과 Compose v2를 준비합니다. 설치 스크립트가 GHCR에서 릴리스 버전의 앱 이미지와 TDLib 포함 Telegram 수신기 이미지를 내려받습니다. Telegram 로그인에는 브라우저에서 접근할 수 있는 HTTPS 도메인이 필요합니다.
 
 ```sh
-git clone --branch v1.4.0 https://github.com/danhk0612/HK_AI_Knowledge_Archive.git
-cd HK_AI_Knowledge_Archive
+mkdir -p hk-ai-knowledge-archive
+cd hk-ai-knowledge-archive
+curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.4.0/hk-ai-knowledge-archive-install.tar.gz
+tar xzf installer.tar.gz
 sh install.sh
 ```
 
@@ -20,6 +22,15 @@ sh install.sh
 2. 그룹 또는 개인 대화를 선택하고 BotFather에서 만든 봇 토큰과 Telegram API ID·해시를 입력합니다. 마법사의 연결 명령을 해당 대화에 보냅니다. 그룹에서는 설치자와 봇 모두 관리자 권한이 필요합니다.
 3. BotFather에서 OpenID Connect 로그인을 켭니다. **Trusted Origins**에는 사이트의 HTTPS 원본 주소를, **Redirect URIs**에는 같은 사이트의 정확한 `/callback` URL을 등록합니다. Client ID·Secret과 콜백 URL을 마법사에 입력합니다.
 4. 같은 Telegram 계정으로 로그인하고 수집에 동의한 뒤 첫 자료를 보냅니다. 그룹 회원은 **시스템 관리 → 회원·초대**에서 발급한 안내 링크로 가입할 수 있습니다.
+
+### 배포 이미지
+
+| 서비스 | Linux/amd64 이미지 |
+|---|---|
+| 웹·유지관리·AI 분석·Telegram 질문 | `ghcr.io/danhk0612/hk-ai-knowledge-archive:v1.4.0` |
+| Telegram 수신기 | `ghcr.io/danhk0612/hk-ai-knowledge-archive-telegram:v1.4.0` |
+
+PostgreSQL은 Compose에 digest로 고정된 pgvector 이미지를 사용합니다. 설치 묶음은 동일 버전의 이미지 태그를 사용합니다. v1.4.0의 기존 Git 소스 압축본은 로컬 빌드 방식이며, 이미지로 설치할 때는 릴리스의 **hk-ai-knowledge-archive-install.tar.gz**를 사용하세요.
 
 ## 자료 찾기
 
@@ -54,7 +65,7 @@ PDF·DOCX·XLSX·PPTX에서 추출한 본문도 검색합니다. 이미지로만
 
 Telegram 질문 처리기가 켜져 있으면 승인된 작성자의 검색어와 일치 원문 발췌를 사용해 여러 검색 결과의 차이를 정리한다. 브리핑은 지정일의 핵심·결정·후속 작업을 정리한다. 외부 처리와 그룹 게시에는 현재 버전이 승인된 실시간 수집 자료만 최근순 최대 8건 사용한다. 검색 비교에는 최소 2건이 필요하다. 오늘·원문·상태·도움말은 모델을 호출하지 않는다.
 
-Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegram-questions` 프로필에서 처리한다. 시험 운영자는 질문을 외부 AI로 보내는 데 동의한 작성자 ID를 `TELEGRAM_ASK_AUTHORS`에 쉼표로, 외부 전송을 승인한 원문을 `TELEGRAM_ASK_SOURCES`에 공백으로 구분한 `메시지ID/버전`으로 설정한다. 질문 처리기는 마법사에 등록한 봇과 대화 연결을 사용하며 기존 설치의 환경 설정도 지원한다. 승인 목록에 포함된 명시적 질문에만 응답한다. AI가 꺼져 있으면 같은 대화에 연결 상태를 안내한다. 정상 답변에는 두 승인 목록과 embedding·telegram_chat 역할의 모델 및 예산이 필요하다. 수집 동의 뒤 새로 작성한 질문만 처리하며, 수정된 근거는 새 버전을 승인해야 다시 사용된다. 처리기 중단 중의 질문은 재생하지 않는다. 설정 후 `docker compose --profile telegram-questions up -d --build telegram-questions`로 시작한다.
+Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegram-questions` 프로필에서 처리한다. 시험 운영자는 질문을 외부 AI로 보내는 데 동의한 작성자 ID를 `TELEGRAM_ASK_AUTHORS`에 쉼표로, 외부 전송을 승인한 원문을 `TELEGRAM_ASK_SOURCES`에 공백으로 구분한 `메시지ID/버전`으로 설정한다. 질문 처리기는 마법사에 등록한 봇과 대화 연결을 사용하며 기존 설치의 환경 설정도 지원한다. 승인 목록에 포함된 명시적 질문에만 응답한다. AI가 꺼져 있으면 같은 대화에 연결 상태를 안내한다. 정상 답변에는 두 승인 목록과 embedding·telegram_chat 역할의 모델 및 예산이 필요하다. 수집 동의 뒤 새로 작성한 질문만 처리하며, 수정된 근거는 새 버전을 승인해야 다시 사용된다. 처리기 중단 중의 질문은 재생하지 않는다. 설정 후 `docker compose --profile telegram-questions up -d --no-build telegram-questions`로 시작한다.
 
 </details>
 
@@ -88,11 +99,11 @@ Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegr
 
 ## 업데이트와 운영
 
-기존 설치에서는 NAS 백업으로 일관된 복구 지점을 확보하고, **기존 설치 디렉터리에서 같은 Compose 프로젝트·네트워크·볼륨 설정**을 사용합니다. 아래는 Git으로 설치한 서버를 이 릴리스에 고정하는 명령입니다.
+기존 설치에서는 NAS 백업으로 일관된 복구 지점을 확보하고, **기존 설치 디렉터리에서 같은 Compose 프로젝트·네트워크·볼륨 설정**을 사용합니다. 기존 설치 폴더에서 원하는 릴리스의 설치 묶음을 받아 배포 파일을 갱신하세요. 묶음에는 서버의 비밀값을 담은 `.env`가 포함되지 않습니다.
 
 ```sh
-git fetch origin tag v1.4.0
-git switch --detach v1.4.0
+curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.4.0/hk-ai-knowledge-archive-install.tar.gz
+tar xzf installer.tar.gz
 sh install.sh
 curl -f http://127.0.0.1:18473/health
 ```
