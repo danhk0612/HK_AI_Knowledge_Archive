@@ -76,18 +76,21 @@
 {% set configured = {} %}{% for p in policies %}{% set _ = configured.update({p.role:p}) %}{% endfor %}
 <form id="model-policy" class="paper form-grid" method="post" data-default-gateway="{{ 'openai' if gateways|selectattr('enabled')|map(attribute='name')|list == ['openai'] else 'openrouter' }}" data-models-url="{{ url_for('admin_openai_models') }}">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
-<label class="field">역할<select name="role" aria-describedby="role-description">
+<div><label class="field">역할<select name="role" aria-describedby="role-description">
 {% for role,(label,description) in model_roles.items() %}{% set saved=configured.get(role) %}
 <option value="{{ role }}" data-description="{{ description }}"{% if saved %} data-gateway="{{ saved.gateway }}" data-model="{{ saved.model }}" data-provider="{{ saved.provider }}" data-monthly="{{ saved.monthly_usd }}" data-bound="{{ saved.request_usd }}"{% endif %}>{{ label }} · {{ role }}</option>
-{% endfor %}</select><small id="role-description" aria-live="polite">{{ model_roles.embedding[1] }}</small></label>
+{% endfor %}</select></label><small id="role-description" aria-live="polite">{{ model_roles.embedding[1] }}</small></div>
 <label class="field">API 연결<select name="gateway"><option value="openrouter">OpenRouter</option><option value="openai">OpenAI 공식 API</option></select></label>
 <label class="field" id="router-model">OpenRouter 모델 ID<input required name="model"></label>
 <label class="field" id="router-provider">허용 Provider<input required name="provider"></label>
 <div id="openai-model" hidden><label class="field">OpenAI 모델<select required disabled name="model"></select></label>
 <small role="status"></small><button type="button" hidden>목록 다시 불러오기</button></div>
-{% for key,label,minimum in [('total','전체 월 한도','0'),('monthly','역할 월 한도','0'),('bound','호출 최대 비용 예약액','0.000001')] %}
-<label class="field">{{ label }} (USD)<input required type="number" min="{{ minimum }}" step="any" name="{{ key }}"{% if key == 'total' and total %} value="{{ total.monthly_usd }}"{% endif %}></label>{% endfor %}
-<div class="actions"><button>예산 설정 저장</button></div></form>
+<fieldset class="policy-budget"><legend>예산 (USD)</legend>
+<div>
+{% for key,label,minimum in [('total','전체 월 한도','0'),('monthly','역할 월 한도','0'),('bound','호출당 비용 예약액','0.000001')] %}
+<label class="field">{{ label }}<input required type="number" min="{{ minimum }}" step="any" name="{{ key }}"{% if key == 'total' and total %} value="{{ total.monthly_usd }}"{% endif %}></label>{% endfor %}
+</div></fieldset>
+<div class="actions"><button class="primary">모델 및 예산 저장</button></div></form>
 <script type="module" src="{{ url_for('static', filename='model-policy.js') }}"></script>
 <h2>AI 미처리 자료</h2>
 <p>전체 채팅 {{ source_counts.total }}건 · AI 동의 범위 밖 {{ source_counts.excluded }}건</p>

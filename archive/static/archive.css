@@ -7,7 +7,6 @@
 }
 * { box-sizing:border-box }
 [hidden] { display:none !important }
-#openai-model > small { display:block; margin:8px 0 }
 body { margin:0; overflow-wrap:anywhere; word-break:keep-all }
 a { color:var(--accent); text-underline-offset:.18em }
 a:hover { color:var(--hover) }
@@ -66,6 +65,15 @@ table { width:100%; border-collapse:collapse; text-align:start }
 th,td { padding:9px 12px; border-bottom:1px solid var(--line); text-align:start; vertical-align:top }
 th { color:var(--muted); font-size:13px; background:var(--subtle) }
 .form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:16px }
+#model-policy { align-items:start }
+#model-policy > div { min-width:0 }
+#role-description, #openai-model > small { display:block; margin-top:8px }
+#openai-model { grid-column:1/-1 }
+#openai-model > button { margin-top:8px }
+.policy-budget { grid-column:1/-1; min-width:0; margin:8px 0 0; padding:12px 0 0; border:0; border-top:1px solid var(--line) }
+.policy-budget legend { padding:0 8px 0 0; font-weight:650 }
+.policy-budget > div { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:16px }
+@media(max-width:767px) { .policy-budget > div { grid-template-columns:minmax(0,1fr) } }
 .actions { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px }
 .form-grid > button { align-self:end; justify-self:start }
 .form-grid > details { min-width:0 }
