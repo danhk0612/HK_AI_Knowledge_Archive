@@ -98,6 +98,22 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
                         self.assertIn('rel="prev"', html)
                         self.assertIsNone(next_link)
 
+    def test_live_collection_settings(self):
+        self.db.execute("INSERT INTO member VALUES(71,true)")
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session.update(uid=71,csrf="test")
+        form = dict(csrf="test",action="collection_limits",text_kib="2",file_mib="4",extensions=".PDF, jpg PDF")
+        with (patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            self.assertEqual(client.post("/admin",data=form).status_code,302)
+            self.assertIn('value="jpg, pdf"',client.get("/admin").get_data(as_text=True))
+            for change in (dict(extensions="*.jpg"),dict(file_mib="-1")):
+                self.assertEqual(client.post("/admin",data=dict(form,**change)).status_code,400)
+            self.assertEqual(client.post("/admin",data=dict(form,text_kib="",file_mib="",extensions="")).status_code,302)
+            self.assertEqual(self.db.execute("SELECT text_kib,file_mib,extensions FROM installation").fetchone(),
+                             dict(text_kib=None,file_mib=None,extensions=[]))
+
     def test_group_service_invite(self):
         self.db.execute("INSERT INTO member VALUES(71,true),(72,false)")
         owner, guest = app.test_client(), app.test_client()

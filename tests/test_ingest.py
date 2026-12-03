@@ -12,6 +12,37 @@ from archive.lifecycle import reconcile
 
 
 class Ingest(test_archive.ArchiveFixture, unittest.TestCase):
+    def test_live_collection_limits(self):
+        self.db.execute("UPDATE installation SET text_kib=1, file_mib=1, extensions=ARRAY['pdf']")
+        self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(1))")
+        self.db.execute("INSERT INTO collection_consent VALUES(-7,7,1)")
+        self.db.execute("INSERT INTO attachment_consent VALUES(-7,7,1)")
+        msg = {"id":2,"chat_id":-7,"date":1700000000,"sender_id":{"user_id":7}}
+        body = "한"*341 + "a"
+        text = {"@type":"messageText","text":{"text":body}}
+        self.assertTrue(group_text(self.db,dict(msg,content=text),new=True))
+        text["text"]["text"] += "b"
+        self.assertFalse(group_text(self.db,dict(msg,content=text),new=False))
+        self.assertTrue(self.db.execute("SELECT deleted FROM message WHERE id=2").fetchone()["deleted"])
+        send = Mock()
+        def queue(name, size, caption=""):
+            content = {"@type":"messageDocument","caption":{"text":caption},
+                       "document":{"file_name":name,"document":{"id":9,"size":size}}}
+            return queue_file(self.db,dict(msg,id=3,content=content),send,new=True,check_group=lambda _:True)
+        for name,size,caption in (("a.PDF.exe",1,""),("a",1,""),("a.pdf",0,""),
+                                  ("a.pdf",1048577,""),("a.pdf",1,body+"b")):
+            self.assertFalse(queue(name,size,caption))
+        send.assert_not_called()
+        self.assertTrue(queue("a.PDF",1048576,body))
+        self.assertEqual(send.call_args.args,("downloadFile",))
+        path = self.root / "download"
+        path.write_bytes(bytes(1048577))
+        event = {"@extra":send.call_args.kwargs["@extra"],"id":9,
+                 "local":{"is_downloading_completed":True,"path":str(path)}}
+        self.assertFalse(finish_file(self.db,event,send,root=self.root))
+        send.assert_called_with("deleteFile",file_id=9)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM attachment").fetchone())
+
     def test_retry_group_protection_check(self):
         self.db.execute("INSERT INTO service_consent VALUES(-7,7,1,to_timestamp(1))")
         self.db.execute("INSERT INTO attachment_consent(chat,author,command_id) VALUES(-7,7,1)")

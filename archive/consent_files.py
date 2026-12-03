@@ -75,6 +75,22 @@ def media_file(content):
     return None
 
 
+def collection_limits(db):
+    return db.execute("SELECT text_kib,file_mib,extensions FROM installation").fetchone()
+
+
+def text_allowed(limits, body):
+    maximum = limits["text_kib"]
+    return maximum is None or len(body.encode("utf-8")) <= maximum * 1024
+
+
+def file_allowed(limits, filename, size):
+    extensions = limits["extensions"]
+    maximum = limits["file_mib"]
+    return ((not extensions or Path(filename).suffix[1:].lower() in extensions)
+            and (maximum is None or size is not None and size <= maximum * 1024**2))
+
+
 def queue_file(db, msg, send, *, new, check_group=group_allows_files):
     media = media_file(msg["content"])
     if not media or not eligible_source(msg):
@@ -86,6 +102,12 @@ def queue_file(db, msg, send, *, new, check_group=group_allows_files):
         (chat, author, mid),
     ).fetchone():
         return False
+    kind, filename, file = media
+    limits = collection_limits(db)
+    caption = msg["content"].get("caption", {}).get("text", "")
+    # TDLib reports zero when the exact size is unknown.
+    if not text_allowed(limits, caption) or not file_allowed(limits, filename, file.get("size") or None):
+        return False
     allowed = check_group(chat)
     if allowed is False:
         return False
@@ -94,11 +116,10 @@ def queue_file(db, msg, send, *, new, check_group=group_allows_files):
                      (chat, mid)).fetchone()
     if row and (new or row["deleted"]):
         return True
-    kind, filename, file = media
     version = max(msg["date"], msg.get("edit_date", 0), row["version"] + 1 if row else 0)
     if not apply(db, chat, mid, version, author=author,
                  sent_at=datetime.fromtimestamp(msg["date"], UTC), kind=kind,
-                 body=msg["content"].get("caption", {}).get("text", "") if allowed else "",
+                 body=caption if allowed else "",
                  metadata=source_metadata(msg) if allowed else None):
         return False
     db.execute("UPDATE message SET file_status='unavailable' WHERE chat=%s AND id=%s", (chat, mid))
@@ -127,6 +148,11 @@ def finish_file(db, event, send, *, root=FILES):
         if not row:
             return False
         with open(local["path"], "rb") as stream:
+            limits = collection_limits(db)
+            if (not file_allowed(limits, extra["filename"], os.fstat(stream.fileno()).st_size)
+                    or not text_allowed(limits, row["body"] or "")):
+                apply(db, chat, mid, row["version"], deleted=True, root=root)
+                return False
             if not apply(db, chat, mid, row["version"] + 1, author=row["author"],
                          kind=row["kind"], sent_at=row["sent_at"], body=row["body"],
                          files=[(extra["filename"], stream)], metadata=row["metadata"], root=root):

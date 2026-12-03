@@ -6,7 +6,7 @@ import requests
 
 from archive.lifecycle import LOCK, apply
 from archive.commands import handle_command, notify_question, parse_command, send_text, worker_online
-from archive.consent_files import queue_file, finish_file, eligible_source, source_metadata
+from archive.consent_files import collection_limits, text_allowed, queue_file, finish_file, eligible_source, source_metadata
 
 
 def telegram_human_member(chat, author):
@@ -69,6 +69,10 @@ def group_text(db, msg, *, new, human_member=telegram_human_member):
         "SELECT 1 FROM collection_consent WHERE chat=%s AND author=%s AND command_id<%s",
         (chat, author, mid),
     ).fetchone():
+        return False
+    if not text_allowed(collection_limits(db), body):
+        if not new:
+            remove_group_message(db, chat, mid)
         return False
     version = max(msg["date"], msg.get("edit_date", 0))
     metadata = source_metadata(msg)
