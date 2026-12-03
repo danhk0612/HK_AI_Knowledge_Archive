@@ -7,8 +7,6 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${WEB_PORT:-18473}/health',timeout=3)"]
   telegram:
     network_mode: host
-    build:
-      network: host
   analysis:
     network_mode: host
   telegram-questions:

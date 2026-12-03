@@ -30,7 +30,16 @@ if [ -z "${COMPOSE_PROJECT_NAME:-}" ]; then
         export COMPOSE_PROJECT_NAME COMPOSE_FILE
     fi
 fi
+# Release bundles carry their exact image tag, including when extracted over a Git checkout.
+if [ -f IMAGE_TAG ]; then
+    ARCHIVE_IMAGE_TAG=$(cat IMAGE_TAG)
+    export ARCHIVE_IMAGE_TAG
+elif [ -z "${ARCHIVE_IMAGE_TAG:-}" ] && command -v git >/dev/null && [ -e .git ]; then
+    release_tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null || true)
+    if [ -n "$release_tag" ]; then export ARCHIVE_IMAGE_TAG="$release_tag"; fi
+fi
 docker compose config --quiet
+docker compose --profile telegram --profile analysis pull
 # Older installations may already have a complete .env without a settings key.
 if [ -z "${ARCHIVE_SETTINGS_KEY:-}" ] && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?ARCHIVE_SETTINGS_KEY[[:space:]]*=[[:space:]]*[^[:space:]]' .env; then
     docker compose up -d --wait db
@@ -56,7 +65,7 @@ SQL
     mv "$tmp" .env
     trap - EXIT
 fi
-docker compose --profile telegram --profile analysis up -d --build --wait
+docker compose --profile telegram --profile analysis up -d --no-build --wait
 docker compose exec -T web python -m archive.setup
 port=$(docker compose port web 8000 2>/dev/null || true)
 if [ -n "$port" ]; then

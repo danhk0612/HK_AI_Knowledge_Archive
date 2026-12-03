@@ -1,0 +1,79 @@
+name: Release container images
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-images-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate version and check out exact application source
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+          git worktree add --detach "$RUNNER_TEMP/source" "refs/tags/$TAG"
+      - name: Build and publish Linux AMD64 images
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          repo="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hk-ai-knowledge-archive"
+          source="$RUNNER_TEMP/source"
+          sha=$(git -C "$source" rev-parse HEAD)
+          for variant in app telegram; do
+            image="$repo:$TAG"; tdlib=0
+            if [[ "$variant" == telegram ]]; then image="$repo-telegram:$TAG"; tdlib=1; fi
+            if docker manifest inspect "$image" >/dev/null 2>&1; then
+              docker pull --platform linux/amd64 "$image"
+              test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$sha"
+            else
+              docker build --platform linux/amd64 --build-arg WITH_TDLIB="$tdlib" \
+                --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+                --label "org.opencontainers.image.revision=$sha" --label "org.opencontainers.image.version=$TAG" \
+                --label org.opencontainers.image.licenses=MIT -t "$image" "$source"
+              docker run --rm "$image" python -c 'import flask, psycopg'
+              if [[ "$tdlib" == 1 ]]; then docker run --rm "$image" python -c 'import tdjson'; fi
+              docker push "$image"
+            fi
+          done
+      - name: Package installer and Compose files
+        run: |
+          mkdir -p "$RUNNER_TEMP/kit"
+          cp install.sh compose.yaml compose.host.yaml .env.example LICENSE "$RUNNER_TEMP/kit/"
+          cd "$RUNNER_TEMP/kit"
+          printf '%s\n' "$TAG" > IMAGE_TAG
+          sed -i "s/:-v[0-9][^}]*}/:-$TAG}/g" compose.yaml
+          tar czf "$GITHUB_WORKSPACE/hk-ai-knowledge-archive-install.tar.gz" install.sh compose.yaml compose.host.yaml .env.example LICENSE IMAGE_TAG
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ env.TAG }}
+          path: hk-ai-knowledge-archive-install.tar.gz
+      - name: Attach installer to GitHub Release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" hk-ai-knowledge-archive-install.tar.gz --clobber
+          elif [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            exit 1
+          fi

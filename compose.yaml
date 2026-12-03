@@ -14,7 +14,7 @@ services:
       timeout: 4s
       retries: 20
   web:
-    build: .
+    image: ghcr.io/danhk0612/hk-ai-knowledge-archive:${ARCHIVE_IMAGE_TAG:-v1.4.0}
     depends_on:
       db:
         condition: service_healthy
@@ -47,7 +47,7 @@ services:
       timeout: 5s
       retries: 5
   maintenance:
-    build: .
+    image: ghcr.io/danhk0612/hk-ai-knowledge-archive:${ARCHIVE_IMAGE_TAG:-v1.4.0}
     depends_on:
       web:
         condition: service_healthy
@@ -64,10 +64,7 @@ services:
     restart: unless-stopped
   telegram:
     profiles: ["telegram"]
-    build:
-      context: .
-      args:
-        WITH_TDLIB: "1"
+    image: ghcr.io/danhk0612/hk-ai-knowledge-archive-telegram:${ARCHIVE_IMAGE_TAG:-v1.4.0}
     depends_on:
       web:
         condition: service_healthy
@@ -97,7 +94,7 @@ services:
     restart: unless-stopped
   analysis:
     profiles: ["analysis"]
-    build: .
+    image: ghcr.io/danhk0612/hk-ai-knowledge-archive:${ARCHIVE_IMAGE_TAG:-v1.4.0}
     depends_on:
       web:
         condition: service_healthy
@@ -122,7 +119,7 @@ services:
 
   telegram-questions:
     profiles: ["telegram-questions"]
-    build: .
+    image: ghcr.io/danhk0612/hk-ai-knowledge-archive:${ARCHIVE_IMAGE_TAG:-v1.4.0}
     depends_on:
       web:
         condition: service_healthy
