@@ -36,9 +36,13 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
                 return "fixture", {"data":[{"embedding":[0.1,0.2]}]}
             self.assertEqual(role, "telegram_chat")
             prompt = json.loads(data["messages"][-1]["content"])
-            self.assertEqual(prompt["sources"], [{"id":2,"text":"자료 허용"}])
             self.assertEqual(prompt["room_history"], [])
-            return "fixture", {"choices":[{"message":{"content":"합성 응답"}}]}
+            if "sources" not in prompt:
+                content=json.dumps({"terms":["자료"],"start":None,"end":None})
+            else:
+                self.assertEqual([s["text"] for s in prompt["sources"]], ["자료 허용"])
+                content=json.dumps({"answer":"합성 응답","sources":[1]}) if "draft" in prompt else "초안"
+            return "fixture", {"choices":[{"message":{"content":content}}]}
         replies = []
         with connect() as listener, connect() as worker, patch("archive.telegram.telegram_human_member", return_value=True):
             listener.autocommit = True
@@ -59,6 +63,37 @@ class Questions(test_archive.ArchiveFixture, unittest.TestCase):
             for payload in ("-8/4/1", "-7/4/2", notices[0].payload):
                 dispatch(worker, payload, -7, "bot", {2}, ["2/1","3/1"], replies.append, invoke)
         self.assertEqual(replies, [{"chat_id":-7,"message_thread_id":47,"text":"합성 응답\n출처 #2"}])
+
+    def test_relative_day_plan_filters_before_drafting(self):
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        from archive.ai import answer
+        zone = ZoneInfo("Asia/Seoul")
+        day = datetime.now(zone).date()-timedelta(days=2)
+        db = self.db
+        db.execute("INSERT INTO service_consent VALUES(-7,2,1,to_timestamp(0))")
+        for mid, offset, clock in [(1,0,"00:00"),(2,0,"23:59"),(3,1,"00:00"),(4,-1,"23:59")]:
+            sent = f"{day+timedelta(days=offset)} {clock}+09:00"
+            db.execute("""INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted)
+                VALUES(-7,%s,1,2,%s,'text',%s,false)""",(mid,sent,f"구글 현장 기록 {mid}"))
+        stages = []
+        def invoke(role,data):
+            if role=="embedding":
+                self.assertIn("구글 현장",data["input"])
+                return "fixture", {"data":[{"embedding":[0.1,0.2]}]}
+            ctx=json.loads(data["messages"][-1]["content"])
+            if "sources" not in ctx:
+                stages.append("plan")
+                target=ctx["two_days_ago"]
+                content=json.dumps({"terms":["구글 현장"],"start":target,"end":target})
+            else:
+                self.assertEqual({r["text"] for r in ctx["sources"]},{"구글 현장 기록 1","구글 현장 기록 2"})
+                stages.append("review" if "draft" in ctx else "draft")
+                content=json.dumps({"answer":"검토된 요약","sources":[1]}) if "draft" in ctx else "초안"
+            return "fixture", {"choices":[{"message":{"content":content}}]}
+        with patch.dict("os.environ",PGTZ="Asia/Seoul"):
+            self.assertEqual(answer(db,"그저께 구글 현장 이야기를 정리해 줘",invoke),("검토된 요약",[2]))
+        self.assertEqual(stages,["plan","draft","review"])
 
     def test_personal_offline_notice(self):
         db = self.db

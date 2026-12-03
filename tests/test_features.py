@@ -220,6 +220,15 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
         def fixture(role, payload):
             if role == "embedding":
                 return "fixture", {"data": [{"embedding": [0.1, 0.9]}]}
+            if role=="web_chat":
+                context=json.loads(payload["messages"][-1]["content"])
+                if "sources" not in context:
+                    value=json.dumps({"terms":["문서"],"start":None,"end":None})
+                elif "draft" in context:
+                    value=json.dumps({"answer":"답변","sources":[1]})
+                else:
+                    value="초안"
+                return "fixture", {"choices":[{"message":{"content":value}}]}
             value = (
                 json.dumps({"summary": "요약", "topic": None})
                 if role == "summary"
