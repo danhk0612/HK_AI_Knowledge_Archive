@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} · 지식 아카이브{% endblock %}
 {% block content %}
-<h1>{{ title }}</h1>
+<h1>{{ title }}</h1><p class="meta">오류 코드 {{ code }}</p>
 {% if detail %}<p>{{ detail }}</p>{% endif %}
 {% if code in (403,503) %}<p><a class="button" href="{{ url_for('recover_connection') }}">관리자 · Telegram 연결 복구</a></p>{% endif %}
 {% if code == 401 %}<p><a class="button" href="{{ url_for('login') }}">Telegram 로그인</a></p>

@@ -54,6 +54,17 @@ MODEL_ROLES = {
 }
 
 
+def parse_extensions(value):
+    extensions = set()
+    for token in re.split(r"[,\s]+", value.strip()):
+        if not token:
+            continue
+        if not re.fullmatch(r"\.?[a-zA-Z0-9][a-zA-Z0-9_+-]{0,31}", token):
+            abort(400, "확장자를 쉼표나 공백으로 구분해 입력하세요. 예: pdf, jpg, txt")
+        extensions.add(token.lstrip(".").lower())
+    return sorted(extensions)
+
+
 def listing_page():
     page = request.args.get("page", 1, type=int)
     if not 1 <= page <= 2**31 - 1:
@@ -429,6 +440,9 @@ def register(app):
             abort(403)
         if request.method == "POST":
             form = request.form
+            if form.get("action") == "cleanup_extensions":
+                g.db.execute("UPDATE installation SET cleanup_extensions=%s",(parse_extensions(form["extensions"]),))
+                return redirect(url_for("admin",_anchor="data-cleanup"))
             if form.get("action") == "collection_limits":
                 sizes = []
                 for field in ("text_kib", "file_mib"):
@@ -436,13 +450,7 @@ def register(app):
                     if raw and (not re.fullmatch(r"[0-9]{1,10}", raw) or not 1 <= int(raw) <= 2147483647):
                         abort(400, "용량은 양의 정수로 입력하세요.")
                     sizes.append(int(raw) if raw else None)
-                extensions = set()
-                for token in re.split(r"[,\s]+", form["extensions"].strip()):
-                    if not token:
-                        continue
-                    if not re.fullmatch(r"\.?[a-zA-Z0-9][a-zA-Z0-9_+-]{0,31}", token):
-                        abort(400, "확장자를 쉼표나 공백으로 구분해 입력하세요. 예: pdf, jpg, txt")
-                    extensions.add(token.lstrip(".").lower())
+                extensions = parse_extensions(form["extensions"])
                 g.db.execute("UPDATE installation SET text_kib=%s,file_mib=%s,extensions=%s",
                              (*sizes, sorted(extensions)))
                 return redirect(url_for("admin", _anchor="collection-limits"))
@@ -471,7 +479,7 @@ def register(app):
                 setup_token = secrets.token_urlsafe(32)
                 state = g.db.execute("""UPDATE installation SET complete=false,chat_mode=NULL,installer_id=NULL,
                     selected_chat=NULL,telegram_credentials=NULL,oidc_credentials=NULL,pending_oidc=NULL,
-                    text_kib=NULL,file_mib=NULL,extensions=DEFAULT,
+                    text_kib=NULL,file_mib=NULL,extensions=DEFAULT,cleanup_extensions=DEFAULT,
                     last_received=NULL,previous_group=NULL,code_hash=NULL,session_hash=%s,challenge=NULL,challenge_until=NULL,bot_username=NULL,
                     generation=generation+1,receiver_revision=receiver_revision+1,session_revision=session_revision+1
                     RETURNING generation""",(digest(setup_token),)).fetchone()
@@ -576,12 +584,14 @@ def register(app):
                 if saving and selected >= BACKGROUND_THRESHOLD:
                     enqueue(g.db,upload.stream,start,end,files,g.actor,selected)
                     session.pop("desktop_preview",None)
-                    return redirect(url_for("admin",_anchor="desktop-job"))
+                    target=url_for("admin",_anchor="desktop-job")
+                    return {"next":target} if request.headers.get("Accept")=="application/json" else redirect(target)
                 result = desktop_import(g.db,upload.stream,start,end,files,save=saving)
                 if saving:
                     session.pop("desktop_preview",None)
                     session["desktop_result"] = result
-                    return redirect(url_for("admin"))
+                    target=url_for("admin",_anchor="desktop-job")
+                    return {"next":target} if request.headers.get("Accept")=="application/json" else redirect(target)
                 session["desktop_selected"] = result["selected"]
                 session["desktop_preview"] = identity
                 return result
@@ -651,6 +661,7 @@ def register(app):
             desktop_json_mib=MAX_JSON_BYTES // 1024**2, desktop_media_gib=MAX_MEDIA_BYTES // 1024**3,
             analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
             outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
+            cleanup_extensions=g.db.execute("SELECT cleanup_extensions FROM installation").fetchone()["cleanup_extensions"],
             file_types=[r["ext"] for r in g.db.execute(
                 "SELECT DISTINCT "+FILE_EXTENSION+" ext FROM attachment a JOIN connection USING(chat) ORDER BY ext")],
             collection_limits=collection_limits(g.db),

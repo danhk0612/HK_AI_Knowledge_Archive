@@ -80,14 +80,20 @@
 {% set imported=session.pop('desktop_result',none) %}{% if imported %}<p role="status">{{ imported.name }} · 가져옴 {{ imported.added }}건 · 중복 {{ imported.duplicate }}건 · 제외 {{ imported.excluded }}건 · 삭제 여부 식별 불가 {{ imported.uncertain or 0 }}건 · 미지원 {{ imported.unsupported }}건 · 누락 첨부 {{ imported.missing }}건</p>{% endif %}
 <script src="{{ url_for('static', filename='desktop-import.js') }}" defer></script>
 <h2 id="data-cleanup">기간별 비우기</h2>
+<details class="paper"><summary>자료 형식 목록 수정</summary>
+<form class="editor" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">선택 목록에 표시할 확장자<input name="extensions" value="{{ cleanup_extensions | join(', ') }}" placeholder="jpg, pdf, zip">
+<small>쉼표나 공백으로 구분해 추가하거나 지우세요. 보관 중인 파일의 확장자는 자동으로 함께 표시됩니다.</small></label>
+<button name="action" value="cleanup_extensions">형식 목록 저장</button></form></details>
+{% set choices=(cleanup_extensions+file_types)|unique|sort %}
 <form class="paper form-grid" method="post" action="{{ url_for('delete_sources') }}">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">시작일<input type="date" name="start" required></label>
 <label class="field">종료일 (당일 포함)<input type="date" name="end" required></label>
 <fieldset class="full-row"><legend>자료 형식 (첨부 파일 비우기에 적용)</legend>
-{% for ext in file_types %}<label><input type="checkbox" name="ext" value="{{ ext }}"> {{ ext or '확장자 없음' }}</label> {% else %}저장된 첨부 파일이 없습니다.{% endfor %}</fieldset>
+{% for ext in choices %}<label><input type="checkbox" name="ext" value="{{ ext }}"> {{ ext or '확장자 없음' }}</label> {% else %}저장된 첨부 파일이 없습니다.{% endfor %}</fieldset>
 <div class="actions full-row"><button name="mode" value="period_chats">채팅 비우기 대상 확인</button>
-<button name="mode" value="period_files" {% if not file_types %}disabled{% endif %}>첨부 파일 비우기 대상 확인</button></div></form>
+<button name="mode" value="period_files" {% if not choices %}disabled{% endif %}>첨부 파일 비우기 대상 확인</button></div></form>
 <h2>원본 자료 보존 기간</h2><form class="room-create" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">보존 일수 (비우면 무기한)<input type="number" min="1" max="365000" name="days"></label><button name="action" value="retention">보존 기간 적용</button></form>
 </details>

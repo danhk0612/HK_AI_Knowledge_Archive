@@ -2,6 +2,8 @@ import os
 
 from flask import Flask, redirect, render_template, session, url_for
 
+from werkzeug.exceptions import HTTPException
+
 from archive.db import RECEIVER_LOCK, connect
 from archive.views import register
 from archive.setup import register_setup
@@ -15,19 +17,19 @@ app.config.update(
 )
 
 
-@app.errorhandler(400)
-@app.errorhandler(401)
-@app.errorhandler(403)
-@app.errorhandler(404)
-@app.errorhandler(409)
-@app.errorhandler(503)
+@app.errorhandler(HTTPException)
 def web_error(error):
     titles = {400:"입력 내용을 확인하세요",401:"로그인이 필요합니다",403:"접근 권한이 없습니다",
-              404:"요청한 자료를 찾을 수 없습니다",409:"변경 사항을 적용할 수 없습니다",
-              503:"연결을 확인할 수 없습니다"}
-    detail = error.description if error.description != type(error).description else ""
+              404:"요청한 자료를 찾을 수 없습니다",405:"이 방식으로 요청할 수 없습니다",
+              409:"변경 사항을 적용할 수 없습니다",413:"업로드 용량이 너무 큽니다",
+              429:"요청이 너무 많습니다",500:"요청을 처리하지 못했습니다",
+              502:"서버에 연결하지 못했습니다",503:"연결을 확인할 수 없습니다",
+              504:"서버 응답 대기 시간이 지났습니다"}
+    detail = error.description if error.code < 500 and error.description != type(error).description else ""
+    if error.code == 503 and error.description != type(error).description:
+        detail = error.description
     response = error.get_response()
-    response.set_data(render_template("error.html", title=titles[error.code], detail=detail, code=error.code))
+    response.set_data(render_template("error.html", title=titles.get(error.code,"요청을 완료하지 못했습니다"), detail=detail, code=error.code))
     return response
 
 

@@ -168,6 +168,24 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertEqual(self.db.execute("SELECT text_kib,file_mib,extensions FROM installation").fetchone(),
                              dict(text_kib=None,file_mib=None,extensions=[]))
 
+    def test_cleanup_choices_and_error_page(self):
+        self.db.execute("INSERT INTO member VALUES(71,true)")
+        client=app.test_client()
+        with client.session_transaction() as session:
+            session.update(uid=71,csrf="test")
+        with (patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            form=dict(csrf="test",action="cleanup_extensions",extensions=".DWG, ai dwg")
+            self.assertEqual(client.post("/admin",data=form).status_code,302)
+            page=client.get("/admin").get_data(as_text=True)
+            self.assertIn('name="ext" value="dwg"',page)
+            self.assertNotIn('name="ext" value="pdf"',page)
+            self.assertEqual(client.post("/admin",data=dict(form,extensions="*.dwg")).status_code,400)
+        response=client.put("/admin")
+        self.assertEqual(response.status_code,405)
+        self.assertIn("GET",response.headers["Allow"])
+        self.assertIn("오류 코드 405",response.get_data(as_text=True))
+
     def test_group_service_invite(self):
         self.db.execute("INSERT INTO member VALUES(71,true),(72,false)")
         owner, guest = app.test_client(), app.test_client()
