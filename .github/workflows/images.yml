@@ -34,8 +34,8 @@ jobs:
       - name: Validate version and check out exact application source
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
-          git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
-          git worktree add --detach "$RUNNER_TEMP/source" "refs/tags/$TAG"
+          git fetch --no-tags origin "refs/tags/$TAG"
+          git worktree add --detach "$RUNNER_TEMP/source" 'FETCH_HEAD^{commit}'
       - name: Build and publish Linux AMD64 images
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
