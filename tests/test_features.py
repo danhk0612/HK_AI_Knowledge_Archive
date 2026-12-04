@@ -507,6 +507,24 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             self.assertIn("분석 대상 · 보류",page)
             self.assertNotIn('href="/source/3"',page)
 
+    def test_timeline_surrounding_minutes(self):
+        self.db.execute("SET LOCAL TIME ZONE 'Asia/Seoul'")
+        for mid,stamp in enumerate(("23:28:59","23:29:00","23:59:18","00:29:59","00:30:00"),1):
+            day = "2026-12-04" if mid<=3 else "2026-12-05"
+            apply(self.db,-7,mid,1,author=70+mid,body="anchor" if mid==3 else "context",sent_at=day+" "+stamp)
+        with (app.test_client() as client,patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            with client.session_transaction() as state:
+                state.update(uid=73,csrf="test")
+            html=client.get("/timeline?q=anchor&author=73").get_data(as_text=True)
+            link=unescape(re.search(r'href="([^"]+)" title="앞뒤 30분 대화 보기"',html)[1])
+            nearby=client.get(link).get_data(as_text=True)
+            self.assertEqual(re.findall(r'href="/source/(\d+)"',nearby),["2","3","4"])
+            legacy=client.get("/timeline?start=2026-12-04&end=2026-12-04").get_data(as_text=True)
+            self.assertIn('value="2026-12-04T23:59"',legacy)
+            self.assertIn("검색 결과 3건",legacy)
+            self.assertEqual(client.get("/timeline?start=2026-12-04T23:59&end=2026-12-04T23:58").status_code,400)
+
     def test_admin_factory_reset(self):
         self.event(1,author=71,body="fixture")
         self.db.execute("INSERT INTO member VALUES(71,true),(72,false)")

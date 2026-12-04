@@ -795,18 +795,26 @@ def register(app):
         )
 
     def timeline_query(filters):
+        filters = dict(filters)
         where = ["NOT m.deleted"]
         params = []
         for key in ("start","end"):
             if key in filters:
+                value = filters[key]
+                if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",value):
+                    value += "T00:00" if key=="start" else "T23:59"
+                if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}",value):
+                    abort(400,"날짜와 시각을 확인하세요.")
                 try:
-                    params.append(date.fromisoformat(filters[key]))
-                except ValueError:
-                    abort(400,"날짜를 확인하세요.")
-                boundary = ">= %s::date" if key=="start" else "< (%s::date+1)"
+                    bound = datetime.fromisoformat(value)
+                    filters[key] = value
+                    params.append(bound if key=="start" else bound+timedelta(minutes=1))
+                except (ValueError,OverflowError):
+                    abort(400,"날짜와 시각을 확인하세요.")
+                boundary = ">= %s::timestamptz" if key=="start" else "< %s::timestamptz"
                 where.append("m.sent_at IS NOT NULL AND coalesce(m.sent_at,'-infinity'::timestamptz) "+boundary)
-        if "start" in filters and "end" in filters and params[0]>params[1]:
-            abort(400,"시작일이 종료일보다 늦습니다.")
+        if "start" in filters and "end" in filters and params[0]>=params[1]:
+            abort(400,"시작일시가 종료일시보다 늦습니다.")
         if "q" in filters:
             condition,values = web_search_condition(filters["q"])
             where.append(condition)
@@ -818,7 +826,7 @@ def register(app):
                     abort(400,"작성자 번호를 확인하세요.")
                 params.append(filters[key] if key!="author" else int(filters[key]))
         source = " FROM message m JOIN connection USING(chat) LEFT JOIN member_profile p ON p.id=m.author WHERE "+" AND ".join(where)
-        return source,params
+        return source,params,filters
 
     @app.get("/timeline")
     @authenticated
@@ -826,15 +834,17 @@ def register(app):
         page = listing_page()
         keys = ("q","kind","author","start","end","sort","size")
         filters = {key:request.args[key] for key in keys if request.args.get(key)}
+        # A time range excludes NULL dates. Scan the range index backwards for chronological order.
+        oldest_null = "-infinity" if "start" in filters or "end" in filters else "infinity"
         order = {"new":"coalesce(m.sent_at,'-infinity'::timestamptz) DESC,m.id DESC",
-                 "old":"coalesce(m.sent_at,'infinity'::timestamptz) ASC,m.id ASC",
+                 "old":f"coalesce(m.sent_at,'{oldest_null}'::timestamptz) ASC,m.id ASC",
                  "author":"p.name ASC NULLS LAST,m.author ASC NULLS LAST,m.id DESC"}
         sort = filters.get("sort","new")
         size = filters.get("size","50")
         if sort not in order or size not in ("25","50","100","200"):
             abort(400,"정렬 또는 표시 개수를 확인하세요.")
         size = int(size)
-        source,params = timeline_query(filters)
+        source,params,filters = timeline_query(filters)
         count = g.db.execute("SELECT count(*) n"+source,params).fetchone()["n"]
         pages = max(1,(count+size-1)//size)
         requested_page = page
@@ -847,7 +857,7 @@ def register(app):
             anchor = g.db.execute("SELECT sent_at FROM message WHERE chat=(SELECT chat FROM connection) AND id=%s AND NOT deleted",(cursor,)).fetchone()
             if anchor:
                 descending = sort=="new"
-                extreme = "'-infinity'::timestamptz" if descending else "'infinity'::timestamptz"
+                extreme = "'-infinity'::timestamptz" if descending else f"'{oldest_null}'::timestamptz"
                 op = "<" if descending != backwards else ">"
                 source += f" AND (coalesce(m.sent_at,{extreme}),m.id) {op} (coalesce(%s,{extreme}),%s)"
                 params.extend((anchor["sent_at"],cursor))
@@ -885,6 +895,11 @@ def register(app):
             UNION ALL SELECT (SELECT min(m.kind) FROM message m WHERE NOT deleted AND m.kind>k.kind)
             FROM kinds k WHERE k.kind IS NOT NULL)
             SELECT kind FROM kinds WHERE kind IS NOT NULL ORDER BY kind""").fetchall()
+        for row in rows:
+            if row["sent_at"]:
+                minute = row["sent_at"].replace(tzinfo=None,second=0,microsecond=0)
+                row["around_start"] = (minute-timedelta(minutes=30)).isoformat(timespec="minutes")
+                row["around_end"] = (minute+timedelta(minutes=30)).isoformat(timespec="minutes")
         return render_template("timeline.html",rows=rows,authors=authors,kinds=kinds,page=page,pages=pages,
                                size=size,sort=sort,count=count,more=page<pages,filters=filters,next_filters=(dict(filters,after=rows[-1]["id"]) if rows and sort in ("new","old") else filters),
                                prev_filters=(dict(filters,before=rows[0]["id"]) if rows and sort in ("new","old") else filters))
@@ -908,7 +923,7 @@ def register(app):
             source = " FROM message m JOIN connection USING(chat) WHERE NOT m.deleted AND m.sent_at >= %s AND m.sent_at < %s"
             params = [start,end]
         else:
-            source,params = timeline_query(request.args)
+            source,params,_ = timeline_query(request.args)
             if not admin:
                 source += " AND m.author=%s"
                 params.append(g.actor)
