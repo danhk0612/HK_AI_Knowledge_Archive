@@ -721,12 +721,13 @@ def register(app):
             if gateway not in GATEWAYS or not provider or not model:
                 abort(400,"AI 연결과 모델 정보를 확인하세요.")
             try:
-                total, monthly, bound = (Decimal(form[k]) for k in ("total","monthly","bound"))
+                total, monthly, bound = (Decimal(value) if value else None for value in
+                                         (form.get(k,"").strip() for k in ("total","monthly","bound")))
             except InvalidOperation:
                 abort(400,"예산은 USD 금액으로 입력하세요.")
-            limits = (total,monthly,bound)
-            if (any(not n.is_finite() or n.adjusted() >= 131072 or n.as_tuple().exponent < -16383 for n in limits)
-                    or min(total,monthly)<0 or bound<=0):
+            limits = [n for n in (total,monthly,bound) if n is not None]
+            if (any(not n.is_finite() or n.adjusted() >= 131072 or n.as_tuple().exponent < -16383 or n<0 for n in limits)
+                    or bound==0):
                 abort(400,"월 한도는 0 이상, 호출 예약액은 0보다 큰 유한한 금액이어야 합니다.")
             g.db.execute("SELECT pg_advisory_xact_lock(897665)")
             g.db.execute(
@@ -788,7 +789,7 @@ def register(app):
             users=g.db.execute("SELECT m.id,m.admin,p.name FROM member m LEFT JOIN member_profile p USING(id) ORDER BY p.name,m.id").fetchall(),
             usage=g.db.execute(
                 """SELECT period,role,gateway,model,sum(amount) amount,settled,sum(total_tokens) tokens
-                   FROM ai_usage GROUP BY period,role,gateway,model,settled
+                   FROM ai_usage GROUP BY period,role,gateway,model,settled,(amount IS NULL)
                    ORDER BY period DESC,role,gateway,model,settled"""
             ).fetchall(),
         )

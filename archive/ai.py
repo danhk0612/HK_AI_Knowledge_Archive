@@ -103,9 +103,12 @@ def reserve(db, role):
     db.execute("SELECT pg_advisory_xact_lock(897665)")
     policy = db.execute("SELECT * FROM ai_policy WHERE role=%s", (role,)).fetchone()
     limit = db.execute("SELECT monthly_usd FROM ai_limit WHERE singleton").fetchone()
-    if not policy or not limit:
-        raise Unavailable("역할별 모델과 예산을 설정해야 합니다.")
-    if not all(value.is_finite() for value in (limit["monthly_usd"],policy["monthly_usd"],policy["request_usd"])):
+    if not policy:
+        raise Unavailable("역할별 모델을 설정해야 합니다.")
+    total_limit = limit["monthly_usd"] if limit else None
+    role_limit = policy["monthly_usd"]
+    bound = policy["request_usd"]
+    if any(v is not None and not v.is_finite() for v in (total_limit,role_limit,bound)):
         raise Unavailable("예산 설정을 확인하세요.")
     period = db.execute(
         "SELECT date_trunc('month', now() AT TIME ZONE 'UTC')::date AS month"
@@ -115,12 +118,12 @@ def reserve(db, role):
         coalesce(sum(amount) FILTER (WHERE role=%s),0) role FROM ai_usage WHERE period=%s""",
         (role, period),
     ).fetchone()
-    bound = policy["request_usd"]
-    if (
-        used["total"] + bound > limit["monthly_usd"]
-        or used["role"] + bound > policy["monthly_usd"]
-    ):
-        raise Unavailable("이번 달 예산 한도에 도달했습니다.")
+    caps = [(cap,used[key]) for cap,key in ((total_limit,"total"),(role_limit,"role")) if cap is not None]
+    if caps:
+        if bound is None:
+            bound = min(Decimal("0.01"), *(cap for cap,_ in caps))
+        if any(spent >= cap or spent + bound > cap for cap,spent in caps):
+            raise Unavailable("이번 달 예산 한도에 도달했습니다.")
     entry = db.execute(
         "INSERT INTO ai_usage(role,period,amount,gateway,model) VALUES (%s,%s,%s,%s,%s) RETURNING id",
         (role, period, bound, policy["gateway"], policy["model"]),
@@ -133,7 +136,7 @@ def call(role, payload):
         db.execute("SELECT pg_advisory_xact_lock(897665)")
         selected = db.execute("SELECT gateway FROM ai_policy WHERE role=%s",(role,)).fetchone()
         if not selected:
-            raise Unavailable("AI가 연결되지 않았습니다. 관리자가 역할별 모델과 예산을 설정해야 합니다.")
+            raise Unavailable("AI가 연결되지 않았습니다. 관리자가 역할별 모델을 설정해야 합니다.")
         gateway = selected["gateway"]
         settings = gateway_settings(db, gateway)
         if not settings["enabled"] or not has_key(settings):
@@ -194,9 +197,11 @@ def call(role, payload):
             "UPDATE ai_usage SET total_tokens=%s,amount=coalesce(%s,amount),settled=%s WHERE id=%s",
             (tokens, cost, cost is not None, entry),
         )
-        if cost is not None and cost > policy["request_usd"]:
-            db.execute("UPDATE ai_limit SET monthly_usd=0")
-    if cost is not None and cost > policy["request_usd"]:
+        exceeded = cost is not None and policy["request_usd"] is not None and cost > policy["request_usd"]
+        if exceeded:
+            db.execute("""INSERT INTO ai_limit VALUES(true,0) ON CONFLICT(singleton)
+                          DO UPDATE SET monthly_usd=0""")
+    if exceeded:
         raise Unavailable("승인된 호출 상한을 초과해 이후 호출을 중단했습니다.")
     model = policy["model"]
     return (f"openai-direct:{model}" if gateway == "openai" and role == "embedding" else model), result

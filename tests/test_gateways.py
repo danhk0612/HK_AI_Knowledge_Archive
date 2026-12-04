@@ -161,6 +161,29 @@ class Gateways(ArchiveFixture, unittest.TestCase):
             self.post.assert_not_called()
             self.assertIsNone(self.db.execute("SELECT 1 FROM ai_usage").fetchone())
 
+    def test_optional_budgets(self):
+        from decimal import Decimal
+        from itertools import product
+        self.db.execute("INSERT INTO member VALUES(71,true)")
+        self.post.return_value.json.return_value = {"choices":[{}],"usage":{"total_tokens":4}}
+        with (app.test_client() as client, patch("archive.views.connect",lambda: nullcontext(self.db)),
+              patch("archive.views.require_current_member")):
+            with client.session_transaction() as session:
+                session.update(uid=71,csrf="fixture")
+            form=dict(role="summary",csrf="fixture",gateway="openai",model="fixture")
+            for total,monthly,bound in product(("", "1"),("", "0.50"),("", "0.10")):
+                with self.subTest(total=total,monthly=monthly,bound=bound):
+                    res=client.post("/admin",data=dict(form,total=total,monthly=monthly,bound=bound))
+                    self.assertEqual(res.status_code,302)
+                    call("summary",{})
+                    amount=self.db.execute("SELECT amount FROM ai_usage ORDER BY id DESC LIMIT 1").fetchone()["amount"]
+                    self.assertEqual(amount,Decimal(bound) if bound else Decimal("0.01") if total or monthly else None)
+            for key in ("total","monthly"):
+                self.assertEqual(client.post("/admin",data=dict(form,**{key:"0"})).status_code,302)
+                with self.assertRaises(Unavailable):
+                    call("summary",{})
+            self.assertEqual(self.post.call_count,8)
+
     def test_direct_chat_and_embedding(self):
         self.post.return_value.json.return_value = {
             "choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens":19}
