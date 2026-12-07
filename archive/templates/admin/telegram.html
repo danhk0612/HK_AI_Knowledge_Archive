@@ -1,0 +1,43 @@
+<h2>Telegram 연결</h2><p><a href="{{ url_for('recover_connection') }}">연결 점검 · 복구 · 그룹 이전</a></p>
+<p>수신기 {{ '준비됨' if receiver_status.ready else '대기 중' }} · 마지막 수신 {% if receiver_status.last_received %}<time datetime="{{ receiver_status.last_received.isoformat() }}">{{ receiver_status.last_received.strftime('%Y.%m.%d %H:%M %Z') }}</time>{% else %}기록 없음{% endif %} · 첨부 색인 대기 {{ receiver_status.pending_files }}건</p>
+<details class="paper"><summary>봇·API 자격 증명 다시 연결</summary>
+<p>현재 대화와 보관 자료를 유지합니다. 그룹에서는 새 봇을 먼저 관리자로 지정하세요. 개인 대화에서는 새 봇과 대화를 시작하세요.</p>
+<form method="post" class="form-grid"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field full-row">봇 토큰<input name="token" type="password" required autocomplete="new-password"></label>
+<label class="field">Telegram API ID<input name="api_id" type="number" min="1" required></label>
+<label class="field">Telegram API 해시<input name="api_hash" type="password" required autocomplete="new-password"></label>
+<button name="action" value="bot_update">현재 대화에 봇 다시 연결</button></form></details>
+<details class="paper"><summary>Telegram 로그인 다시 연결</summary>
+<p>새 설정으로 같은 관리자 계정의 로그인을 확인하면 변경이 적용됩니다.</p>
+<form method="post" class="form-grid"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">Client ID<input name="client_id" required></label>
+<label class="field">Client Secret<input type="password" name="client_secret" required autocomplete="new-password"></label>
+<label class="field full-row">HTTPS 콜백 주소<input type="url" name="redirect_uri" required placeholder="https://example.com/callback"></label>
+<button name="action" value="oidc_update">새 로그인 설정 검증</button></form></details>
+{% if not g.personal %}
+<h2 id="bot-sources">수집할 그룹 봇</h2>
+<details class="paper"><summary>Telegram 수신 설정과 봇 ID 확인 방법</summary>
+<p>BotFather에서 수신하는 아카이브 봇의 Bot-to-Bot Communication Mode를 켜세요. 일반 알림을 받으려면 이 봇에 그룹 관리자 권한이 있거나 Group Privacy Mode가 꺼져 있어야 합니다.</p>
+<p>발신 봇의 숫자 ID는 Telegram Desktop 내보내기의 <code>from_id</code>에서 확인할 수 있습니다. 예를 들어 <code>user12345</code>이면 <code>12345</code>를 입력하세요.</p></details>
+<form class="paper form-grid bot-settings" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<h3 class="full-row">새 봇 등록</h3>
+<label class="field">발신 봇 숫자 ID<input name="author" inputmode="numeric" pattern="[0-9]+" placeholder="예: 12345" required></label>
+<label class="field">관리자 메모 (선택)<textarea rows="2" name="memo" maxlength="500" placeholder="예: 현장 작업 알림"></textarea></label>
+<label class="check-option full-row"><input type="checkbox" name="allow_ai"> 이 봇의 수집 자료를 AI 분석에 허용</label>
+<div class="actions"><button class="primary" name="action" value="bot_source_add">그룹 확인 후 등록</button></div></form>
+<p>등록 이후의 글과 첨부를 자동 수집 기준에 따라 보관합니다. 봇이 쓴 명령은 실행하지 않습니다. 등록을 해제하면 보관한 원문은 유지하고 AI 사용은 중단합니다.</p>
+{% for b in bot_sources %}<form class="paper form-grid bot-settings" method="post">
+<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="chat" value="{{ b.chat }}"><input type="hidden" name="author" value="{{ b.author }}">
+<div><h3>{{ b.name }}</h3><small>#{{ b.author }}{% if b.chat!=b.current_chat %} · 이전 그룹 {{ b.chat }}{% endif %}</small></div>
+<label class="field">관리자 메모 (선택)<textarea rows="2" name="memo" maxlength="500">{{ b.memo }}</textarea></label>
+<label class="check-option full-row"><input type="checkbox" name="allow_ai" {% if b.allow_ai %}checked{% endif %}> 이 봇의 수집 자료를 AI 분석에 허용</label>
+<div class="actions"><button class="primary" name="action" value="bot_source_policy">설정 저장</button><button name="action" value="bot_source_remove">등록 해제</button></div></form>{% endfor %}
+{% endif %}
+<h2 id="collection-limits">Telegram 자동 수집</h2>
+<p>새로 수신하거나 수정된 메시지에 적용합니다. 각 항목을 비우면 해당 제한을 해제합니다.</p>
+<form method="post" class="paper form-grid"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">본문·캡션 최대 크기 (KiB)<input type="number" min="1" max="2147483647" name="text_kib" value="{{ collection_limits.text_kib or '' }}"><small>UTF-8 기준 · 1 KiB = 1,024바이트</small></label>
+<label class="field">파일 한 개의 최대 크기 (MiB)<input type="number" min="1" max="2147483647" name="file_mib" value="{{ collection_limits.file_mib or '' }}"><small>한도를 설정하면 크기를 알 수 없는 파일도 건너뜁니다.</small></label>
+<label class="field full-row">허용할 파일 확장자<input name="extensions" value="{{ collection_limits.extensions | join(', ') }}" placeholder="예: jpg, pdf, txt"><small>마지막 확장자를 사용하며 대소문자를 구분하지 않습니다. 목록을 지정하면 확장자가 없는 파일도 건너뜁니다.</small></label>
+<p class="full-row">기준을 벗어난 메시지는 첨부와 캡션을 함께 건너뜁니다. 보관 중인 메시지가 수정으로 기준을 벗어나면 기존 보관본도 제거합니다. 수동 가져오기에는 적용되지 않습니다.</p>
+<div class="actions full-row"><button name="action" value="collection_limits">자동 수집 설정 저장</button></div></form>

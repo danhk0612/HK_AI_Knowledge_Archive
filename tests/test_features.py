@@ -231,7 +231,7 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
         with (patch("archive.views.connect",lambda:contextlib.nullcontext(self.db)),
               patch("archive.views.require_current_member")):
             self.assertEqual(client.post("/admin",data=form).status_code,302)
-            self.assertIn('value="jpg, pdf"',client.get("/admin").get_data(as_text=True))
+            self.assertIn('value="jpg, pdf"',client.get("/admin/telegram").get_data(as_text=True))
             for change in (dict(extensions="*.jpg"),dict(file_mib="-1")):
                 self.assertEqual(client.post("/admin",data=dict(form,**change)).status_code,400)
             self.assertEqual(client.post("/admin",data=dict(form,text_kib="",file_mib="",extensions="")).status_code,302)
@@ -247,7 +247,7 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
               patch("archive.views.require_current_member")):
             form=dict(csrf="test",action="cleanup_extensions",extensions=".DWG, ai dwg")
             self.assertEqual(client.post("/admin",data=form).status_code,302)
-            page=client.get("/admin").get_data(as_text=True)
+            page=client.get("/admin/data").get_data(as_text=True)
             self.assertIn('name="ext" value="dwg"',page)
             self.assertNotIn('name="ext" value="pdf"',page)
             self.assertEqual(client.post("/admin",data=dict(form,extensions="*.dwg")).status_code,400)
@@ -439,7 +439,7 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
             user["is_bot"]=True
             self.assertEqual(client.post("/admin",data=form).status_code,302)
             self.assertFalse(self.db.execute("SELECT allow_ai FROM bot_source").fetchone()["allow_ai"])
-            self.assertIn("현장 알림",client.get("/admin").get_data(as_text=True))
+            self.assertIn("현장 알림",client.get("/admin/telegram").get_data(as_text=True))
             self.assertEqual(client.post("/admin",data=dict(form,action="bot_source_policy",chat=-7,allow_ai="on",memo="야간 알림")).status_code,302)
             self.assertEqual(self.db.execute("SELECT allow_ai,memo FROM bot_source").fetchone(),{"allow_ai":True,"memo":"야간 알림"})
             self.assertEqual(client.post("/admin",data=dict(form,action="bot_source_policy",chat=-7,memo="")).status_code,302)
@@ -575,7 +575,23 @@ class Features(test_archive.ArchiveFixture, unittest.TestCase):
                 "가나다", client.get("/library?q=가나").get_data(as_text=True)
             )
             self.assertEqual(client.get("/timeline").status_code, 200)
-            self.assertEqual(client.get("/admin").status_code, 200)
+            overview = client.get("/admin").get_data(as_text=True)
+            controls = {"telegram": "collection_limits", "members": "service_invite",
+                        "data": "cleanup_extensions", "ai": "backlog_options",
+                        "brand": "site_name", "privacy": "preview", "reset": "factory_reset"}
+            for section, action in controls.items():
+                url = "/admin/" + section
+                self.assertIn(f'href="{url}"', overview)
+                self.assertNotIn(f'value="{action}"', overview)
+                page = client.get(url)
+                self.assertEqual(page.status_code, 200)
+                html = page.get_data(as_text=True)
+                self.assertIn(f'href="{url}" aria-current="page"', html)
+                self.assertIn(f'value="{action}"', html)
+                for other in set(controls.values()) - {action}:
+                    self.assertNotIn(f'value="{other}"', html)
+            self.assertEqual(client.post("/admin/ai",data={"action":"question_limit","input_limit":"500",
+                "csrf":"fixture"}).location,"/admin/ai#question-budget")
             self.assertEqual(
                 client.post("/rooms", data={"name": "방"}).status_code, 403
             )

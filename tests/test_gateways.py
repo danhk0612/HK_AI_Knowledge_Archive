@@ -86,7 +86,7 @@ class Gateways(ArchiveFixture, unittest.TestCase):
               patch.dict(os.environ,ARCHIVE_SETTINGS_KEY="a1"*32)):
             self.assertEqual(guest.post("/admin",data=form).status_code,403)
             self.assertEqual(owner.post("/admin",data=form).status_code,302)
-            page = owner.get("/admin")
+            page = owner.get("/admin/ai")
             self.assertEqual(page.status_code,200)
             self.assertNotIn(form["key"],page.get_data(as_text=True))
             self.assertNotIn(form["key"].encode(), self.db.execute("SELECT secret FROM ai_gateway").fetchone()["secret"])

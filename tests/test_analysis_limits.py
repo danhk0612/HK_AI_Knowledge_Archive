@@ -65,7 +65,7 @@ class AnalysisLimits(ArchiveFixture, unittest.TestCase):
                 cookie.update(uid=2)
             self.assertEqual(browser.post("/admin",data=form).status_code,302)
             self.assertEqual(self.db.execute("SELECT question_input_limit FROM analysis_control").fetchone()["question_input_limit"],12000)
-            page = browser.get("/admin").get_data(as_text=True)
+            page = browser.get("/admin/ai").get_data(as_text=True)
             self.assertIn("최종 검토",page)
             self.assertIn("12000",page)
             self.assertEqual(browser.post("/admin",data={**form,"input_limit":"-1"}).status_code,400)

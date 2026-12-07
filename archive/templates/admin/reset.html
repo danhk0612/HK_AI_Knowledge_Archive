@@ -1,0 +1,6 @@
+<h2>아카이브 초기화</h2>
+<details class="paper"><summary>모든 자료 삭제 및 처음부터 연결</summary>
+<p>회원·동의·원문·첨부·대화방·AI 기록과 연결 설정을 삭제합니다. 첨부 파일과 Telegram 수신 세션은 작업 프로세스가 정리합니다. 초기화 후 마법사에서 봇과 대화를 다시 선택하세요. Telegram 대화, NAS 자체 백업과 도메인 설정은 유지됩니다.</p>
+<form method="post" class="editor"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">확인하려면 ‘아카이브 초기화’를 입력하세요<input name="confirm" required autocomplete="off"></label>
+<button class="danger" name="action" value="factory_reset">모두 삭제하고 설치 시작</button></form></details>

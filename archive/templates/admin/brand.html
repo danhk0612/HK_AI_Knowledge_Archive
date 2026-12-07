@@ -1,0 +1,12 @@
+<form method="post" class="paper editor"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">사이트 이름<input name="site_name" maxlength="80" value="{{ g.site_name or '' }}" placeholder="HK AI 아카이브"><small>최대 80자. 비워서 저장하면 기본 이름으로 돌아갑니다.</small></label>
+<button class="primary" name="action" value="site_name">이름 저장</button></form>
+<p>PNG, JPEG, WebP, ICO · 파일당 최대 2 MiB, 4,194,304픽셀</p>
+{% for kind,label in [('logo','사이트 로고'),('favicon','탭 아이콘 (파비콘)')] %}
+<form class="paper editor branding-form" action="{{ url_for('update_brand',kind=kind) }}" method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<h3>{{ label }}</h3>
+<div class="brand-preview"><img class="{{ 'site-logo' if kind=='logo' else 'tab-icon' }}" src="{{ brand_url(kind) }}" alt="{{ label }} 미리보기"><small>{{ '등록한 이미지' if kind in g.brand else '기본 이미지' }}</small></div>
+<label class="field">{{ label }} 파일<input type="file" name="image" accept="image/png,image/jpeg,image/webp,.ico" required><small>{{ '권장 크기 640 × 160픽셀 (4:1). 원본 비율로 영역 폭에 맞춰 표시합니다.' if kind=='logo' else '권장 크기 64 × 64픽셀 (1:1).' }}</small></label>
+<div class="actions"><button class="primary" name="action" value="upload">변경 적용</button>{% if kind in g.brand %}<button name="action" value="restore" formnovalidate>기본값 복원</button>{% endif %}</div>
+</form>{% endfor %}

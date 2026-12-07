@@ -1,11 +1,11 @@
-const sections = Array.from(document.querySelectorAll(".admin-group"));
-const target = document.getElementById(location.hash.slice(1));
-const remembered = document.getElementById(sessionStorage.getItem("admin-section"));
-const current = target?.closest(".admin-group") || remembered;
-if (current) current.open = true;
-if (target) target.scrollIntoView();
-for (const section of sections) {
-    section.addEventListener("toggle", () => {
-        if (section.open) sessionStorage.setItem("admin-section", section.id);
-    });
+// Fragments from earlier versions arrive only in the browser.
+const fragment = location.hash.slice(1);
+const sections = {
+    "settings-telegram": "telegram", "bot-sources": "telegram", "collection-limits": "telegram",
+    "settings-members": "members", "settings-data": "data", "desktop-job": "data", "data-cleanup": "data",
+    "settings-ai": "ai", "question-budget": "ai", "settings-brand": "brand", "settings-reset": "reset"
+};
+if (Object.hasOwn(sections, fragment)) {
+    const link = document.querySelector('.admin-index a[href$="/' + sections[fragment] + '"]');
+    if (link) location.replace(link.href + (fragment.startsWith("settings-") ? "" : location.hash));
 }

@@ -1,7 +1,5 @@
-{% extends "base.html" %}
-{% block title %}민감정보 보호 · {{ site_name }}{% endblock %}
-{% block content %}
-<a href="{{ url_for('admin') }}">시스템 관리</a><h1>민감정보 보호</h1>
+{% extends "admin.html" %}
+{% block settings %}
 {% if request.args.get('saved') %}<p role="status">보호 설정을 저장했습니다.</p>{% endif %}
 <form method="post" id="privacy" class="paper editor" data-presets="{{ presets|tojson|forceescape }}">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">

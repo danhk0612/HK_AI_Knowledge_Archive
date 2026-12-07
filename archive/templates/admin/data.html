@@ -1,0 +1,52 @@
+<h2>자료 내보내기·가져오기</h2>
+<p>연결된 그룹의 원문을 ZIP 파일로 옮깁니다. 날짜를 비우면 전체 기간을 사용합니다.</p>
+{% if transfer_result %}<p role="status">가져옴 {{ transfer_result.added }}건 · 건너뜀 {{ transfer_result.skipped }}건</p>{% endif %}
+{% for action,label in [('export','내보내기'),('import','가져오기')] %}
+<form method="post" class="paper form-grid"{% if action == 'import' %} enctype="multipart/form-data"{% endif %}>
+<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="action" value="{{ action }}">
+<h3 class="transfer-title full-row">아카이브 ZIP {{ label }}</h3>
+{% if action == 'import' %}<label class="field full-row">아카이브 ZIP<input type="file" name="archive" accept=".zip" required></label>{% endif %}
+<label class="field">시작일<input type="date" name="start"></label>
+<label class="field">종료일 (당일 포함)<input type="date" name="end"></label>
+<label class="full-row"><input type="checkbox" name="attachments" value="yes"> 첨부 파일 포함</label>
+<div class="actions"><button>{{ label }}</button></div></form>
+{% endfor %}
+<h3 id="desktop-job">Telegram Desktop 대화 가져오기</h3>
+{% if desktop_job %}<p role="status">최근 대량 가져오기 · 대상 {{ desktop_job.selected }}건 ·
+{% if desktop_job.error %}실패 · {{ desktop_job.error }}
+{% elif desktop_job.result %}완료 · 추가 {{ desktop_job.result.added }}건 · 중복 {{ desktop_job.result.duplicate }}건 · 제외 {{ desktop_job.result.excluded }}건 · 삭제 여부 식별 불가 {{ desktop_job.result.uncertain or 0 }}건 · 미지원 {{ desktop_job.result.unsupported }}건 · 누락 첨부 {{ desktop_job.result.missing }}건
+{% else %}{{ '처리 중' if desktop_job.running else '대기 중' }} · 창을 닫아도 계속 진행합니다. <a href="{{ url_for('admin',section='data',_anchor='desktop-job') }}">상태 새로고침</a>{% endif %}</p>{% endif %}
+<p>Telegram Desktop에서 연결된 대화를 JSON 형식으로 내보내세요. 첨부도 옮기려면 result.json과 미디어 폴더를 함께 ZIP으로 압축하세요.</p>
+<form method="post" enctype="multipart/form-data" class="paper form-grid" id="desktop-import">
+<input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="action" value="desktop_import">
+<div class="full-row"><label class="field">대화 파일<input type="file" name="archive" accept=".json,.zip" aria-describedby="desktop-size" required></label>
+<small id="desktop-size">result.json 최대 {{ desktop_json_mib }} MiB · 첨부 1개당 최대 {{ desktop_media_gib }} GiB (압축 해제 기준). 큰 첨부는 누락 건수에 포함됩니다. ZIP 전체의 업로드 가능 크기는 서버 환경에 따라 달라집니다.</small></div>
+<details class="full-row"><summary>용량이 클 때 가져오는 방법</summary>
+<p>대상 메시지가 1,000건 이상이면 확인 후 NAS에서 백그라운드로 처리합니다. 진행 상태와 결과는 이 화면에서 확인할 수 있습니다.</p>
+<p>JSON이 한도를 넘으면 Telegram Desktop에서 기간을 나눠 다시 내보내세요. 아래 날짜 필터는 업로드한 파일을 읽은 뒤 적용됩니다.</p>
+<p>미디어 때문에 ZIP이 크다면 본문만 필요할 때는 result.json만 선택하세요. 첨부도 필요하면 기간별로 JSON과 해당 미디어 폴더를 한 ZIP에 담으세요.</p></details>
+<label class="field">시작일<input type="date" name="start"></label><label class="field">종료일 (당일 포함)<input type="date" name="end"></label>
+<label class="full-row"><input type="checkbox" name="attachments" value="yes"> 첨부 파일 포함</label>
+<button type="button" id="preview-desktop">미리보기</button><p class="full-row" role="status" id="desktop-summary"></p>
+<div class="full-row" id="desktop-confirm" hidden><p class="warning">가입 전 대화와 동의하지 않은 참여자의 메시지도 가져옵니다. 선택한 첨부와 본문은 이 아카이브를 이용하는 회원이 열람할 수 있습니다.</p>
+<label><input type="checkbox" name="confirmed" value="yes" required> 경고를 확인했습니다.</label>
+<div class="actions"><button>가져오기 실행</button></div></div></form>
+{% set imported=session.pop('desktop_result',none) %}{% if imported %}<p role="status">{{ imported.name }} · 가져옴 {{ imported.added }}건 · 중복 {{ imported.duplicate }}건 · 제외 {{ imported.excluded }}건 · 삭제 여부 식별 불가 {{ imported.uncertain or 0 }}건 · 미지원 {{ imported.unsupported }}건 · 누락 첨부 {{ imported.missing }}건</p>{% endif %}
+<script src="{{ url_for('static', filename='desktop-import.js') }}" defer></script>
+<h2 id="data-cleanup">기간별 비우기</h2>
+<details class="paper"><summary>자료 형식 목록 수정</summary>
+<form class="editor" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">선택 목록에 표시할 확장자<input name="extensions" value="{{ cleanup_extensions | join(', ') }}" placeholder="jpg, pdf, zip">
+<small>쉼표나 공백으로 구분해 추가하거나 지우세요. 보관 중인 파일의 확장자는 자동으로 함께 표시됩니다.</small></label>
+<button name="action" value="cleanup_extensions">형식 목록 저장</button></form></details>
+{% set choices=(cleanup_extensions+file_types)|unique|sort %}
+<form class="paper form-grid" method="post" action="{{ url_for('delete_sources') }}">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">시작일<input type="date" name="start" required></label>
+<label class="field">종료일 (당일 포함)<input type="date" name="end" required></label>
+<fieldset class="full-row"><legend>자료 형식 (첨부 파일 비우기에 적용)</legend>
+{% for ext in choices %}<label><input type="checkbox" name="ext" value="{{ ext }}"> {{ ext or '확장자 없음' }}</label> {% else %}저장된 첨부 파일이 없습니다.{% endfor %}</fieldset>
+<div class="actions full-row"><button name="mode" value="period_chats">채팅 비우기 대상 확인</button>
+<button name="mode" value="period_files" {% if not choices %}disabled{% endif %}>첨부 파일 비우기 대상 확인</button></div></form>
+<h2>원본 자료 보존 기간</h2><form class="room-create" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">보존 일수 (비우면 무기한)<input type="number" min="1" max="365000" name="days"></label><button name="action" value="retention">보존 기간 적용</button></form>

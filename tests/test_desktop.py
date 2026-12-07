@@ -33,13 +33,13 @@ class Desktop(ArchiveFixture, unittest.TestCase):
                 return client.post("/admin",data={"csrf":"fixture","action":action,"confirmed":"yes",
                     "archive":(BytesIO(payload),"result.json")})
             self.assertEqual(post("desktop_preview").json["selected"],1000)
-            self.assertEqual(post("desktop_import").location,"/admin#desktop-job")
+            self.assertEqual(post("desktop_import").location,"/admin/data#desktop-job")
             self.assertIsNone(self.db.execute("SELECT 1 FROM message").fetchone())
             self.assertEqual(post("desktop_preview").status_code,200)
             self.assertEqual(post("desktop_import").status_code,409)
             process_job(self.root)
             self.assertEqual(self.db.execute("SELECT count(*) n FROM message").fetchone()["n"],1000)
-            self.assertIn("추가 1000건",client.get("/admin").get_data(as_text=True))
+            self.assertIn("추가 1000건",client.get("/admin/data").get_data(as_text=True))
             self.assertFalse(list(self.root.glob("desktop-*")))
 
     def test_background_failure(self):

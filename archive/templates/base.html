@@ -17,7 +17,7 @@
 {% endfor %}
 </nav>
 <nav class="account" aria-label="계정">
-{% if g.is_admin %}<a href="/admin"{% if request.endpoint == 'admin' %} aria-current="page"{% endif %}>시스템 관리</a>{% endif %}
+{% if g.is_admin %}<a href="{{ url_for('admin') }}"{% if request.endpoint in ('admin','privacy_settings') %} aria-current="page"{% endif %}>시스템 관리</a>{% endif %}
 <a href="{{ url_for('withdraw_consent') }}"{% if request.endpoint == 'withdraw_consent' %} aria-current="page"{% endif %}>수집 동의 철회</a>
 <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button>로그아웃</button></form>
 </nav>{% endif %}

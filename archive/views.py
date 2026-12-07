@@ -85,6 +85,17 @@ def web_search_condition(text):
         abort(400, str(error))
 
 
+ADMIN_SECTIONS = {
+    "telegram": "Telegram 연결·수집",
+    "members": "회원·초대",
+    "data": "자료 이전·보존·비우기",
+    "ai": "AI 연결·모델·처리",
+    "brand": "사이트 이름·로고·파비콘",
+    "privacy": "민감정보 보호",
+    "reset": "초기화",
+}
+
+
 def register(app):
     @app.errorhandler(privacy.local_pii.DetectorUnavailable)
     def privacy_unavailable(error):
@@ -220,7 +231,7 @@ def register(app):
                     (pending,int(user_id))).rowcount
                 if not changed:
                     abort(409)
-            return redirect(url_for("admin"))
+            return redirect(url_for("admin",section="telegram"))
         recovery_login = session.pop("recovery_login",False)
         withdraw_only = session.pop("withdraw_login", False)
         name = str(claims.get("name") or claims.get("given_name") or "").strip()[:128]
@@ -352,7 +363,7 @@ def register(app):
             if withdrawal and not actor:
                 actor = session.get("withdraw_uid") or session.get("join_uid")
             if not actor:
-                if request.method=="GET" and request.endpoint in ("source","timeline","summaries","admin","telegram_guide"):
+                if request.method=="GET" and request.endpoint in ("source","timeline","summaries","admin","privacy_settings","telegram_guide"):
                     query={k:request.args[k][:500] for k in ("q","date","start","end") if k in request.args}
                     session["archive_destination"]=url_for(request.endpoint,**kwargs,**query)
                 abort(401)
@@ -521,15 +532,16 @@ def register(app):
                 except privacy.Excluded:
                     value=None
                 results.append((value,sorted(guard.matched)))
-        response=make_response(render_template("privacy.html",policy=policy,results=results,sample=sample,
+        response=make_response(render_template("privacy.html",section="privacy",admin_sections=ADMIN_SECTIONS,policy=policy,results=results,sample=sample,
             installed=privacy.local_pii.installed(),actions=privacy.ACTIONS,levels=privacy.LEVELS,types=privacy.RULES,
             presets={level:privacy.preset(level)["rules"] for level in ("off","standard","strong")}))
         response.cache_control.no_store=True
         return response
 
+    @app.route("/admin/<any(telegram,members,data,ai,brand,reset):section>", methods=["GET","POST"])
     @app.route("/admin", methods=["GET", "POST"])
     @authenticated
-    def admin():
+    def admin(section=None):
         if not g.db.execute(
             "SELECT 1 FROM member WHERE id=%s AND admin", (g.actor,)
         ).fetchone():
@@ -541,7 +553,7 @@ def register(app):
                 if len(name)>80 or any(not ch.isprintable() for ch in name):
                     abort(400,"사이트 이름은 한 줄로 80자 이내로 입력하세요.")
                 g.db.execute("UPDATE installation SET site_name=%s",(name or None,))
-                return redirect(url_for("admin", _anchor="settings-brand"))
+                return redirect(url_for("admin",section="brand"))
             if form.get("action") in ("bot_source_add","bot_source_policy","bot_source_remove"):
                 action = form["action"]
                 author = form.get("author",type=int)
@@ -588,10 +600,10 @@ def register(app):
                             invalidate_sources(g.db,current["chat"],ids,False)
                             g.db.execute("""DELETE FROM vision_result v USING attachment a WHERE v.object_key=a.object_key
                                             AND a.chat=%s AND a.id=ANY(%s)""",(current["chat"],ids))
-                return redirect(url_for("admin",_anchor="bot-sources"))
+                return redirect(url_for("admin",section="telegram",_anchor="bot-sources"))
             if form.get("action") == "cleanup_extensions":
                 g.db.execute("UPDATE installation SET cleanup_extensions=%s",(parse_extensions(form["extensions"]),))
-                return redirect(url_for("admin",_anchor="data-cleanup"))
+                return redirect(url_for("admin",section="data",_anchor="data-cleanup"))
             if form.get("action") == "collection_limits":
                 sizes = []
                 for field in ("text_kib", "file_mib"):
@@ -602,13 +614,13 @@ def register(app):
                 extensions = parse_extensions(form["extensions"])
                 g.db.execute("UPDATE installation SET text_kib=%s,file_mib=%s,extensions=%s",
                              (*sizes, sorted(extensions)))
-                return redirect(url_for("admin", _anchor="collection-limits"))
+                return redirect(url_for("admin",section="telegram",_anchor="collection-limits"))
             if form.get("action") == "question_limit":
                 value = form.get("input_limit","").strip()
                 if value and (not value.isascii() or not value.isdigit() or len(value)>10 or not 1<=int(value)<=2147483647):
                     abort(400,"질문 입력 한도는 양의 정수로 입력하세요.")
                 g.db.execute("UPDATE analysis_control SET question_input_limit=%s",(int(value) if value else None,))
-                return redirect(url_for("admin",_anchor="question-budget"))
+                return redirect(url_for("admin",section="ai",_anchor="question-budget"))
             if form.get("action") == "factory_reset":
                 if form.get("confirm") != "아카이브 초기화":
                     abort(400,"확인 문구를 정확히 입력하세요.")
@@ -663,13 +675,13 @@ def register(app):
                 g.db.execute("""UPDATE installation SET telegram_credentials=%s,bot_username=%s,
                     selected_chat=%s,chat_mode=coalesce(chat_mode,'group'),receiver_revision=receiver_revision+1,
                     session_revision=session_revision+%s""",(encrypted,bot["username"],chat,int(changed_bot)))
-                return redirect(url_for("admin"))
+                return redirect(url_for("admin",section="telegram"))
             if form.get("action") == "reindex":
                 if not g.db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]:
                     abort(400,"AI 연결과 모델을 먼저 설정하세요.")
                 g.db.execute("""UPDATE classification c SET reindex_requested=true FROM outdated_embedding o
                     WHERE (c.chat,c.id)=(o.chat,o.id) AND NOT c.reindex_requested""")
-                return redirect(url_for("admin"))
+                return redirect(url_for("admin",section="ai"))
             if form.get("action") in ("backlog_options","backlog_run"):
                 control = g.db.execute("SELECT * FROM analysis_control FOR UPDATE").fetchone()
                 if form["action"] == "backlog_options":
@@ -692,7 +704,7 @@ def register(app):
                     request_backlog(g.db,include_review=True)
                 else:
                     abort(400,"요약과 임베딩 연결을 먼저 설정하세요.")
-                return redirect(url_for("admin"))
+                return redirect(url_for("admin",section="ai"))
             if form.get("action") == "ai_gateway":
                 gateway = form.get("gateway")
                 if gateway not in GATEWAYS:
@@ -703,14 +715,14 @@ def register(app):
                     refresh_analysis(g.db)
                 except ValueError as error:
                     abort(400, str(error))
-                return redirect(url_for("admin"))
+                return redirect(url_for("admin",section="ai"))
             if form.get("action") in ("service_invite", "revoke_invite"):
                 if g.personal:
                     abort(403)
                 if form["action"] == "revoke_invite":
                     g.db.execute("DELETE FROM service_invite")
                     session.pop("service_link", None)
-                    return redirect(url_for("admin"))
+                    return redirect(url_for("admin",section="members"))
                 expires = datetime.now(timezone.utc) + timedelta(days=1)
                 group_url = form.get("group_url", "").strip()
                 if not group_url:
@@ -730,7 +742,7 @@ def register(app):
                     DO UPDATE SET token_hash=excluded.token_hash, group_url=excluded.group_url,
                     expires_at=excluded.expires_at""",(digest(key),group_url,expires))
                 session["service_link"] = f"{origin.scheme}://{origin.netloc}" + url_for("service_invite", token=key)
-                return redirect(url_for("admin"))
+                return redirect(url_for("admin",section="members"))
             if form.get("action") in ("desktop_preview", "desktop_import"):
                 start,end = date_range(form)
                 files = form.get("attachments") == "yes"
@@ -747,13 +759,13 @@ def register(app):
                 if saving and selected >= BACKGROUND_THRESHOLD:
                     enqueue(g.db,upload.stream,start,end,files,g.actor,selected)
                     session.pop("desktop_preview",None)
-                    target=url_for("admin",_anchor="desktop-job")
+                    target=url_for("admin",section="data",_anchor="desktop-job")
                     return {"next":target} if request.headers.get("Accept")=="application/json" else redirect(target)
                 result = desktop_import(g.db,upload.stream,start,end,files,save=saving)
                 if saving:
                     session.pop("desktop_preview",None)
                     session["desktop_result"] = result
-                    target=url_for("admin",_anchor="desktop-job")
+                    target=url_for("admin",section="data",_anchor="desktop-job")
                     return {"next":target} if request.headers.get("Accept")=="application/json" else redirect(target)
                 session["desktop_selected"] = result["selected"]
                 session["desktop_preview"] = identity
@@ -770,7 +782,7 @@ def register(app):
                     abort(400)
                 added, skipped = import_zip(g.db, upload.stream, start, end, files)
                 session["transfer_result"] = {"added": added, "skipped": skipped}
-                return redirect(url_for("admin"))
+                return redirect(url_for("admin",section="data"))
             if form.get("action") == "retention":
                 days = form.get("days", "").strip()
                 if days and (not days.isdigit() or not 1 <= int(days) <= 365000):
@@ -778,7 +790,7 @@ def register(app):
                 g.db.execute(
                     "UPDATE retention SET days=%s", (int(days) if days else None,)
                 )
-                return redirect(url_for("admin"))
+                return redirect(url_for("admin",section="data"))
             if form["role"] not in MODEL_ROLES:
                 abort(400)
             gateway = form.get("gateway", "openrouter")
@@ -815,52 +827,65 @@ def register(app):
                 ),
             )
             refresh_analysis(g.db)
-            return redirect(url_for("admin"))
-        return render_template(
-            "admin.html", model_roles=MODEL_ROLES,
-            desktop_job=g.db.execute("""SELECT selected,result,error,EXISTS(SELECT 1 FROM pg_locks
-                WHERE locktype='advisory' AND classid=0 AND objid=%s AND granted
-                AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) AS running
-                FROM desktop_import_job""",(WORK_LOCK,)).fetchone(),
-            desktop_json_mib=MAX_JSON_BYTES // 1024**2, desktop_media_gib=MAX_MEDIA_BYTES // 1024**3,
-            analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
-            outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
-            bot_sources=g.db.execute("SELECT b.*,c.chat AS current_chat FROM bot_source b CROSS JOIN connection c ORDER BY b.name,b.chat").fetchall(),
-            cleanup_extensions=g.db.execute("SELECT cleanup_extensions FROM installation").fetchone()["cleanup_extensions"],
-            file_types=[r["ext"] for r in g.db.execute(
-                "SELECT DISTINCT "+FILE_EXTENSION+" ext FROM attachment a JOIN connection USING(chat) ORDER BY ext")],
-            collection_limits=collection_limits(g.db),
-            receiver_status=g.db.execute("""SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory'
-                AND granted AND classid=0 AND objid=897670 AND objsubid=1
-                AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) ready,
-                (SELECT last_received FROM installation) last_received,
-                (SELECT count(*) FROM attachment WHERE search_text IS NULL OR refresh_text) pending_files""").fetchone(),
-            source_counts=g.db.execute("""SELECT count(*) total,count(*) FILTER(WHERE s.id IS NULL) excluded
-                FROM message m JOIN connection USING(chat) LEFT JOIN ai_source s ON (s.chat,s.id)=(m.chat,m.id)
-                WHERE NOT m.deleted""").fetchone(),
-            backlog=g.db.execute("""SELECT count(*) FILTER (WHERE analysis_queue='held') AS held,
-                       count(*) FILTER (WHERE analysis_queue='review') AS review,
-                       count(*) FILTER (WHERE analysis_queue='requested') AS requested FROM pending_analysis""").fetchone(),
-            gateways=[{"name":state["gateway"], "enabled":state["enabled"], "has_key":has_key(state),
-                       "source":state["key_source"]} for state in (gateway_settings(g.db,n) for n in GATEWAYS)],
-            question_steps=g.db.execute("""WITH recent AS (
-                SELECT asked,max(id) AS last FROM question_step_usage GROUP BY asked ORDER BY last DESC LIMIT 10)
-                SELECT q.*,count(*) FILTER(WHERE status IN ('호출','호출 실패')) OVER w AS calls,
-                coalesce(sum(estimated) FILTER(WHERE status IN ('호출','호출 실패')) OVER w,0) AS total_estimate
-                FROM question_step_usage q JOIN recent USING(asked) WINDOW w AS (PARTITION BY asked)
-                ORDER BY last DESC,q.id""").fetchall(),
-            images=g.db.execute("SELECT count(*) n,coalesce(sum(reuse_count),0) reused FROM vision_result").fetchone(),
-            service_link=session.pop("service_link", None),
-            transfer_result=session.pop("transfer_result", None),
-            policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
-            total=g.db.execute("SELECT monthly_usd FROM ai_limit").fetchone(),
-            users=g.db.execute("SELECT m.id,m.admin,p.name FROM member m LEFT JOIN member_profile p USING(id) ORDER BY p.name,m.id").fetchall(),
-            usage=g.db.execute(
-                """SELECT period,role,gateway,model,sum(amount) amount,settled,sum(total_tokens) tokens
-                   FROM ai_usage GROUP BY period,role,gateway,model,settled,(amount IS NULL)
-                   ORDER BY period DESC,role,gateway,model,settled"""
-            ).fetchall(),
-        )
+            return redirect(url_for("admin",section="ai"))
+        context = {}
+        if section == "telegram":
+            context = dict(
+                bot_sources=g.db.execute("SELECT b.*,c.chat AS current_chat FROM bot_source b CROSS JOIN connection c ORDER BY b.name,b.chat").fetchall(),
+                collection_limits=collection_limits(g.db),
+                receiver_status=g.db.execute("""SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory'
+                    AND granted AND classid=0 AND objid=897670 AND objsubid=1
+                    AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) ready,
+                    (SELECT last_received FROM installation) last_received,
+                    (SELECT count(*) FROM attachment WHERE search_text IS NULL OR refresh_text) pending_files""").fetchone(),
+            )
+        elif section == "members":
+            context = dict(
+                service_link=session.pop("service_link", None),
+                users=g.db.execute("SELECT m.id,m.admin,p.name FROM member m LEFT JOIN member_profile p USING(id) ORDER BY p.name,m.id").fetchall(),
+            )
+        elif section == "data":
+            context = dict(
+                desktop_job=g.db.execute("""SELECT selected,result,error,EXISTS(SELECT 1 FROM pg_locks
+                    WHERE locktype='advisory' AND classid=0 AND objid=%s AND granted
+                    AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) AS running
+                    FROM desktop_import_job""",(WORK_LOCK,)).fetchone(),
+                desktop_json_mib=MAX_JSON_BYTES // 1024**2,
+                desktop_media_gib=MAX_MEDIA_BYTES // 1024**3,
+                cleanup_extensions=g.db.execute("SELECT cleanup_extensions FROM installation").fetchone()["cleanup_extensions"],
+                file_types=[r["ext"] for r in g.db.execute(
+                    "SELECT DISTINCT "+FILE_EXTENSION+" ext FROM attachment a JOIN connection USING(chat) ORDER BY ext")],
+                transfer_result=session.pop("transfer_result", None),
+            )
+        elif section == "ai":
+            context = dict(
+                model_roles=MODEL_ROLES,
+                analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
+                outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
+                source_counts=g.db.execute("""SELECT count(*) total,count(*) FILTER(WHERE s.id IS NULL) excluded
+                    FROM message m JOIN connection USING(chat) LEFT JOIN ai_source s ON (s.chat,s.id)=(m.chat,m.id)
+                    WHERE NOT m.deleted""").fetchone(),
+                backlog=g.db.execute("""SELECT count(*) FILTER (WHERE analysis_queue='held') AS held,
+                           count(*) FILTER (WHERE analysis_queue='review') AS review,
+                           count(*) FILTER (WHERE analysis_queue='requested') AS requested FROM pending_analysis""").fetchone(),
+                gateways=[{"name":state["gateway"], "enabled":state["enabled"], "has_key":has_key(state),
+                           "source":state["key_source"]} for state in (gateway_settings(g.db,n) for n in GATEWAYS)],
+                question_steps=g.db.execute("""WITH recent AS (
+                    SELECT asked,max(id) AS last FROM question_step_usage GROUP BY asked ORDER BY last DESC LIMIT 10)
+                    SELECT q.*,count(*) FILTER(WHERE status IN ('호출','호출 실패')) OVER w AS calls,
+                    coalesce(sum(estimated) FILTER(WHERE status IN ('호출','호출 실패')) OVER w,0) AS total_estimate
+                    FROM question_step_usage q JOIN recent USING(asked) WINDOW w AS (PARTITION BY asked)
+                    ORDER BY last DESC,q.id""").fetchall(),
+                images=g.db.execute("SELECT count(*) n,coalesce(sum(reuse_count),0) reused FROM vision_result").fetchone(),
+                policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
+                total=g.db.execute("SELECT monthly_usd FROM ai_limit").fetchone(),
+                usage=g.db.execute(
+                    """SELECT period,role,gateway,model,sum(amount) amount,settled,sum(total_tokens) tokens
+                       FROM ai_usage GROUP BY period,role,gateway,model,settled,(amount IS NULL)
+                       ORDER BY period DESC,role,gateway,model,settled"""
+                ).fetchall(),
+            )
+        return render_template("admin.html", section=section, admin_sections=ADMIN_SECTIONS, **context)
 
     def timeline_query(filters):
         filters = dict(filters)
@@ -1015,7 +1040,7 @@ def register(app):
         rows = g.db.execute("SELECT "+fields+source+" ORDER BY "+fields,params).fetchall()
         if mode == "selected" and len(rows) != len(set(ids)):
             abort(403,"삭제할 수 없는 채팅이 포함되어 있습니다.")
-        back = url_for("admin",_anchor="data-cleanup") if period else url_for("timeline",**request.args)
+        back = url_for("admin",section="data",_anchor="data-cleanup") if period else url_for("timeline",**request.args)
         label = "첨부 파일" if files else "채팅"
         digest = hashlib.sha256(str((g.actor,mode,rows)).encode()).hexdigest()
         if form.get("stage") != "delete":
@@ -1283,7 +1308,7 @@ def register(app):
             request.form.get("user", type=int),
             request.form["role"] == "ADMIN",
         )
-        return redirect(url_for("admin" if g.actor != request.form.get("user",type=int) or request.form["role"] == "ADMIN" else "library"))
+        return redirect(url_for("admin",section="members") if g.actor != request.form.get("user",type=int) or request.form["role"] == "ADMIN" else url_for("library"))
 
     @app.before_request
     def limit_brand_upload():
@@ -1305,7 +1330,7 @@ def register(app):
                 (kind,png,hashlib.sha256(png).hexdigest()))
         else:
             abort(400)
-        return redirect(url_for("admin", _anchor="settings-brand"))
+        return redirect(url_for("admin",section="brand"))
 
     @app.after_request
     def prevent_cache(response):
