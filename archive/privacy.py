@@ -77,6 +77,23 @@ def from_form(form):
     return policy
 
 
+def model_status(policy, installed):
+    if not installed:
+        return False, "미설치"
+    if policy.get("level", "off") == "off":
+        return False, "설치됨 · 보호 수준 꺼짐"
+    if policy.get("engine") != "local":
+        return False, "설치됨 · 기본 규칙만 사용"
+    rows = [policy["rules"][key] for key in ("person", "address") if policy["rules"][key]["enabled"]]
+    if not rows:
+        return False, "설치됨 · 이름·주소 유형 꺼짐"
+    stages = [label for key,label in (("store","수집"),("ai","AI 분석"))
+              if any(row[key] != "keep" for row in rows)]
+    if not stages:
+        return False, "설치됨 · 이름·주소 모두 허용 (모델 미사용)"
+    return True, "설치됨 · " + " 및 ".join(stages) + " 시 사용"
+
+
 class Filter:
     def __init__(self,policy,stage):
         self.rules=[]

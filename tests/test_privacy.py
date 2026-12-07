@@ -16,6 +16,26 @@ from archive.web import app
 
 
 class Privacy(ArchiveFixture, unittest.TestCase):
+    def test_model_status_on_settings_and_badge(self):
+        self.db.execute("INSERT INTO member VALUES(2,true)")
+        cfg=preset("strong")
+        cfg["engine"]="local"
+        for key in ("person","address"):
+            cfg["rules"][key].update(store="keep",ai="keep")
+        with (app.test_client() as browser, patch("archive.views.connect",lambda:nullcontext(self.db)),
+              patch("archive.views.require_current_member",return_value=True),
+              patch("archive.local_pii.installed") as installed):
+            with browser.session_transaction() as session:
+                session.update(uid=2)
+            for available,action,label in [(True,"keep","설치됨 · 이름·주소 모두 허용 (모델 미사용)"),
+                                           (True,"mask","설치됨 · AI 분석 시 사용"),(False,"mask","미설치")]:
+                cfg["rules"]["person"]["ai"]=action
+                self.db.execute("UPDATE installation SET privacy_policy=%s",(Jsonb(cfg),))
+                installed.return_value=available
+                html=browser.get("/admin/privacy").get_data(as_text=True)
+                self.assertIn(f'aria-label="민감정보 AI · {label}"',html)
+                self.assertIn(f"저장된 설정의 로컬 모델 상태 · {label}",html)
+
     def test_types_and_overlap(self):
         cfg=preset("strong")
         filt=Filter(cfg,"ai")

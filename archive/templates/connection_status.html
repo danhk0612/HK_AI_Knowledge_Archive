@@ -2,7 +2,7 @@
 {% for key,label,on,off,path in [
   ('telegram','Telegram','수신기 준비됨','수신기 대기','M3 10l18-7-5 18-5-6-4 3v-5l10-7-12 6z'),
   ('ai','AI 연결','사용 설정됨','사용 설정 꺼짐','M8 5h8v3h3v9H5V8h3z M9 11v3m6-3v3M12 2v3'),
-  ('privacy','민감정보 AI','로컬 이름·주소 보호 켜짐','로컬 모델 보호 꺼짐 또는 미설치','M12 2l8 4v6c0 5-5 8-8 10-3-2-8-5-8-10V6z M8 12l3 3 5-6')
+  ('privacy','민감정보 AI',g.privacy_model_label,g.privacy_model_label,'M12 2l8 4v6c0 5-5 8-8 10-3-2-8-5-8-10V6z M8 12l3 3 5-6')
 ] %}
 {% set active=g.connection_status[key] %}{% set description=label ~ ' · ' ~ (on if active else off) %}
 <span class="connection-icon {{ 'on' if active else 'off' }}" tabindex="0" role="img" aria-label="{{ description }}">

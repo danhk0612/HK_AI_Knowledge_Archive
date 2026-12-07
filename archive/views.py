@@ -407,13 +407,12 @@ def register(app):
                 gateways = settings["gateways"] or {}
                 connections = [gateways.get(name) or environment_gateway(name) for name in GATEWAYS]
                 policy = settings["privacy_policy"] or {}
-                uses_model = policy.get("level","off") != "off" and policy.get("engine") == "local" and any(
-                    row["enabled"] and (row["store"]!="keep" or row["ai"]!="keep")
-                    for key,row in policy["rules"].items() if key in ("person","address"))
+                g.privacy_model_installed = privacy.local_pii.installed()
+                uses_model, g.privacy_model_label = privacy.model_status(policy, g.privacy_model_installed)
                 g.connection_status = {
                     "telegram": settings["telegram_ready"],
                     "ai": any(conn["enabled"] and has_key(conn) for conn in connections),
-                    "privacy": uses_model and privacy.local_pii.installed(),
+                    "privacy": uses_model,
                 }
                 g.personal = settings["chat_mode"] == "personal"
                 g.site_name = settings["site_name"]
@@ -551,7 +550,7 @@ def register(app):
             if request.accept_mimetypes.best == "application/json":
                 return {"results":results}
         response=make_response(render_template("privacy.html",section="privacy",admin_sections=ADMIN_SECTIONS,policy=policy,results=results,sample=sample,
-            installed=privacy.local_pii.installed(),actions=privacy.ACTIONS,levels=privacy.LEVELS,types=privacy.RULES,
+            installed=g.privacy_model_installed,actions=privacy.ACTIONS,levels=privacy.LEVELS,types=privacy.RULES,
             presets={level:privacy.preset(level)["rules"] for level in ("off","standard","strong")}))
         response.cache_control.no_store=True
         return response

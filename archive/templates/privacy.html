@@ -5,7 +5,7 @@
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">보호 수준<select name="level">{% for k,v in levels.items() %}<option value="{{ k }}" {% if policy.level==k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
 <label class="field">탐지 방식<select name="engine"><option value="rules">기본 규칙</option><option value="local" {% if policy.engine=="local" %}selected{% endif %} {% if not installed %}disabled{% endif %}>기본 규칙 + 로컬 이름·주소 모델</option></select></label>
-<p>로컬 모델 확장 · {{ "설치됨" if installed else "미설치" }}. 사람 이름 또는 주소 보호를 켜면 해당 단계에서 문맥도 검사합니다.</p>
+<p>저장된 설정의 로컬 모델 상태 · {{ g.privacy_model_label }}.</p>
 <p>표준 보호는 주로 AI 분석 시 적용하고, 강한 보호는 수집 단계부터 적용합니다. 유형별 선택을 바꾸면 사용자 지정으로 전환합니다. 이름·주소는 항목명이 붙은 텍스트와 구조화된 필드를 규칙으로 검사합니다.</p>
 {% macro select_action(prefix,stage,selected,label) -%}
 <select name="{{ prefix }}_{{ stage }}" aria-label="{{ label }} {{ '수집할 때' if stage=='store' else 'AI 분석할 때' }}">{% for k,v in actions.items() %}<option value="{{ k }}" {% if selected==k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
