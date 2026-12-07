@@ -148,6 +148,7 @@ def listen(chat, token, api_id, api_hash,revision,guard,offset=0):
     signal.signal(signal.SIGINT, close)
     send("getOption", name="version")
     ready = False
+    connected = False
     pending = []
     first_ids = []
     first_owner = None
@@ -187,7 +188,13 @@ def listen(chat, token, api_id, api_hash,revision,guard,offset=0):
                             deliver(db,{"@type":"updateNewMessage","message":event})
             request_first()
             continue
-        if kind == "updateAuthorizationState":
+        if kind == "updateConnectionState":
+            online = event["state"]["@type"] == "connectionStateReady"
+            if ready and connected != online:
+                guard.execute("SELECT pg_advisory_lock(897670)" if online
+                              else "SELECT pg_advisory_unlock(897670)")
+            connected = online
+        elif kind == "updateAuthorizationState":
             state = event["authorization_state"]["@type"]
             if state == "authorizationStateWaitTdlibParameters":
                 send("setTdlibParameters", database_directory="/state/db", files_directory="/state/files",
@@ -223,7 +230,8 @@ def listen(chat, token, api_id, api_hash,revision,guard,offset=0):
                     if offset < mid < offset+MESSAGE_RANGE:
                         send("getMessage",chat_id=chat,message_id=mid-offset)
             pending.clear()
-            guard.execute("SELECT pg_advisory_lock(897670)")
+            if connected and not ready:
+                guard.execute("SELECT pg_advisory_lock(897670)")
             ready = True
             send("setCommands", scope={"@type":"botCommandScopeChat","chat_id":chat}, language_code="",
                  commands=[{"@type":"botCommand","command":key,"description":f"/{ALIASES[key]} · {value}"} for key,value in COMMANDS.items()])

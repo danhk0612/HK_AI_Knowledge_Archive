@@ -24,7 +24,7 @@ from flask import (
 )
 
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
-from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, gateway_settings, has_key, openai_models, refresh_analysis, request_backlog
+from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, environment_gateway, gateway_settings, has_key, openai_models, refresh_analysis, request_backlog
 from archive.consent_files import collection_limits
 from archive.import_job import BACKGROUND_THRESHOLD, WORK_LOCK, enqueue
 from archive.search import SearchSyntax, parse_search, search_condition
@@ -398,7 +398,23 @@ def register(app):
                         session["join_uid"] = session.pop("uid")
                         return redirect(url_for("join"))
                 g.db = db
-                settings = db.execute("SELECT chat_mode,site_name,"+BRAND_VERSIONS+" FROM installation").fetchone()
+                settings = db.execute("""SELECT chat_mode,site_name,privacy_policy,
+                    EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted
+                        AND classid=0 AND objid=897670 AND objsubid=1
+                        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())) AS telegram_ready,
+                    (SELECT jsonb_object_agg(gateway,jsonb_build_object('gateway',gateway,'enabled',enabled,
+                        'key_source',key_source)) FROM ai_gateway) AS gateways,"""+BRAND_VERSIONS+" FROM installation").fetchone()
+                gateways = settings["gateways"] or {}
+                connections = [gateways.get(name) or environment_gateway(name) for name in GATEWAYS]
+                policy = settings["privacy_policy"] or {}
+                uses_model = policy.get("level","off") != "off" and policy.get("engine") == "local" and any(
+                    row["enabled"] and (row["store"]!="keep" or row["ai"]!="keep")
+                    for key,row in policy["rules"].items() if key in ("person","address"))
+                g.connection_status = {
+                    "telegram": settings["telegram_ready"],
+                    "ai": any(conn["enabled"] and has_key(conn) for conn in connections),
+                    "privacy": uses_model and privacy.local_pii.installed(),
+                }
                 g.personal = settings["chat_mode"] == "personal"
                 g.site_name = settings["site_name"]
                 g.brand = settings["brand"] or {}
@@ -532,6 +548,8 @@ def register(app):
                 except privacy.Excluded:
                     value=None
                 results.append((value,sorted(guard.matched)))
+            if request.accept_mimetypes.best == "application/json":
+                return {"results":results}
         response=make_response(render_template("privacy.html",section="privacy",admin_sections=ADMIN_SECTIONS,policy=policy,results=results,sample=sample,
             installed=privacy.local_pii.installed(),actions=privacy.ACTIONS,levels=privacy.LEVELS,types=privacy.RULES,
             presets={level:privacy.preset(level)["rules"] for level in ("off","standard","strong")}))
@@ -880,7 +898,8 @@ def register(app):
                 policies=g.db.execute("SELECT * FROM ai_policy ORDER BY role").fetchall(),
                 total=g.db.execute("SELECT monthly_usd FROM ai_limit").fetchone(),
                 usage=g.db.execute(
-                    """SELECT period,role,gateway,model,sum(amount) amount,settled,sum(total_tokens) tokens
+                    """SELECT period,role,gateway,model,sum(amount) amount,settled,sum(total_tokens) tokens,count(*) requests,
+                           max(requested_at) AT TIME ZONE 'Asia/Seoul' AS latest_kst
                        FROM ai_usage GROUP BY period,role,gateway,model,settled,(amount IS NULL)
                        ORDER BY period DESC,role,gateway,model,settled"""
                 ).fetchall(),

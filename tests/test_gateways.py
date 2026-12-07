@@ -94,6 +94,10 @@ class Gateways(ArchiveFixture, unittest.TestCase):
             self.post.return_value.json.return_value = {"choices":[{"message":{"content":"ok"}}]}
             call("summary",{})
             self.assertEqual(self.post.call_args.kwargs["headers"]["Authorization"],"Bearer mock-web-secret")
+            page = owner.get("/admin/ai").get_data(as_text=True)
+            self.assertIn('aria-label="AI 연결 · 사용 설정됨"',page)
+            latest = self.db.execute("SELECT to_char(requested_at AT TIME ZONE 'Asia/Seoul','MM.DD HH24:MI:SS') AS stamp FROM ai_usage").fetchone()["stamp"]
+            self.assertIn(latest,page)
             self.assertEqual(owner.post("/admin",data=dict(form,key_action="keep",enabled="",key="")).status_code,302)
             with self.assertRaises(Unavailable):
                 call("summary",{})

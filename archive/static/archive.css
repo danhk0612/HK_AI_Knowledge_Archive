@@ -150,3 +150,11 @@ audio { max-width:100% }
 .admin-tabs { display:flex; flex-wrap:wrap; gap:4px; padding-bottom:12px; margin-bottom:24px; border-bottom:1px solid var(--line) }
 .admin-tabs a { padding:7px 12px; border-radius:4px }
 .admin-tabs a:hover,.admin-index a:hover { background:var(--active) }
+.connection-status { display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:4px }
+.connection-icon { position:relative; display:grid; place-items:center; width:28px; height:28px; border-radius:5px; color:var(--muted); background:var(--subtle) }
+.connection-icon.on { color:var(--accent); background:var(--active) }
+.connection-icon svg { width:17px; height:17px; stroke:currentColor; stroke-width:1.7; fill:none; stroke-linejoin:round; stroke-linecap:round }
+.connection-icon::after { content:""; position:absolute; bottom:2px; right:2px; width:5px; height:5px; border:1px solid currentColor; border-radius:50%; background:var(--surface) }
+.connection-icon.on::after { background:currentColor }
+.state-tip { display:none; position:absolute; z-index:3; top:100%; right:0; white-space:nowrap; padding:4px 8px; border-radius:4px; background:var(--fg); color:var(--surface); font-size:.85rem }
+.connection-icon:hover .state-tip,.connection-icon:focus .state-tip { display:block }

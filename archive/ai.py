@@ -28,7 +28,11 @@ GATEWAYS = ("openai", "openrouter")
 
 def gateway_settings(db, gateway):
     row = db.execute("SELECT * FROM ai_gateway WHERE gateway=%s",(gateway,)).fetchone()
-    return row or {"gateway":gateway, "enabled":os.getenv(f"ENABLE_{gateway.upper()}") == "1",
+    return row or environment_gateway(gateway)
+
+
+def environment_gateway(gateway):
+    return {"gateway":gateway, "enabled":os.getenv(f"ENABLE_{gateway.upper()}") == "1",
                    "key_source":"environment", "secret":None}
 
 
