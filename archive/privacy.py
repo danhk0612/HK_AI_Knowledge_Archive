@@ -21,6 +21,14 @@ RULES = {
     "address": ("주소", r"(?:주소|address)\s*[:=]\s*(?P<value>[^\r\n;]{1,240})", "replace"),
 }
 TOKEN_FIELD = re.compile(r"""(?:api[ _-]?key|access[ _-]?token|client[ _-]?secret|bearer)["']?(?:\s*[:=]\s*|\s+)["']?(?P<value>[a-z0-9_.:/+=-]{6,})""", re.I)
+# ASCII characters commonly found within one credential (exclude assignment/quote delimiters).
+SECRET_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-!@#$%+/*")
+SECRET_SUFFIX = r"(?:은|는|이|가|을|를)?(?:\s+is)?[\s:=\"']*$"
+PASSWORD_HINT = re.compile(r"(?:비밀번호|패스워드|비번|암호|password|passwd|pwd)"+SECRET_SUFFIX,re.I)
+TOKEN_HINT = re.compile(r"(?:api[ _-]?(?:key|키)|연동키|토큰|access[ _-]?token|client[ _-]?secret|bearer)"+SECRET_SUFFIX,re.I)
+KNOWN_TOKEN = re.compile(RULES["token"][1],re.I)
+
+
 def preset(level):
     rules = {}
     for key, (_, _, action) in RULES.items():
@@ -84,13 +92,13 @@ def model_status(policy, installed):
         return False, "설치됨 · 보호 수준 꺼짐"
     if policy.get("engine") != "local":
         return False, "설치됨 · 기본 규칙만 사용"
-    rows = [policy["rules"][key] for key in ("person", "address") if policy["rules"][key]["enabled"]]
+    rows = [policy["rules"][key] for key in local_pii.MODEL_TYPES if policy["rules"][key]["enabled"]]
     if not rows:
-        return False, "설치됨 · 이름·주소 유형 꺼짐"
+        return False, "설치됨 · 모델 지원 유형 꺼짐"
     stages = [label for key,label in (("store","수집"),("ai","AI 분석"))
               if any(row[key] != "keep" for row in rows)]
     if not stages:
-        return False, "설치됨 · 이름·주소 모두 허용 (모델 미사용)"
+        return False, "설치됨 · 모델 지원 유형 모두 허용 (모델 미사용)"
     return True, "설치됨 · " + " 및 ".join(stages) + " 시 사용"
 
 
@@ -106,13 +114,31 @@ class Filter:
             row=policy["rules"][key]
             if row["enabled"] and row[stage]!="keep":
                 self.rules.append((key,label,re.compile(pattern,re.I),row[stage]))
-                if policy.get("engine")=="local" and key in ("person","address"):
+                if policy.get("engine")=="local" and key in local_pii.MODEL_TYPES:
                     self.model_rules[key]=(label,row[stage])
                 if key=="token":
                     self.rules.append((key,label,TOKEN_FIELD,row[stage]))
         for row in policy["custom"]:
             if row["enabled"] and row[stage]!="keep":
                 self.rules.append(("custom",row["label"],re.compile(template_pattern(row["pattern"])),row[stage]))
+
+    def secret_match(self,text,start,end,field):
+        # Recover a credential prefix/suffix split across token labels in the same word.
+        while start and text[start-1] in SECRET_CHARS:
+            start-=1
+        while end<len(text) and text[end] in SECRET_CHARS:
+            end+=1
+        key=field if field in ("password","token") else None
+        if not key:
+            context=text[max(0,start-50):start].rstrip()
+            if PASSWORD_HINT.search(context):
+                key="password"
+            elif TOKEN_HINT.search(context) or KNOWN_TOKEN.match(text,start):
+                key="token"
+        if not key:
+            candidates=[k for k in ("password","token") if k in self.model_rules]
+            key=max(candidates,key=lambda k:list(ACTIONS).index(self.model_rules[k][1]),default=None)
+        return key,start,end
 
     def text(self,text,field=None,*,contextual=True):
         if not self.rules or not isinstance(text,str) or not text:
@@ -128,6 +154,8 @@ class Filter:
                 hits.append((start,end,action,label))
         if contextual and self.model_rules:
             for key,start,end in local_pii.spans(text):
+                if key=="secret":
+                    key,start,end=self.secret_match(text,start,end,field)
                 if key in self.model_rules:
                     label,action=self.model_rules[key]
                     self.matched.add(label)

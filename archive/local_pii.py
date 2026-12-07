@@ -9,7 +9,9 @@ import threading
 
 
 ROOT = Path("/opt/hk-pii")
-LABELS = {"NAME":"person","ADDRESS":"address"}
+LABELS = {"NAME":"person", "ADDRESS":"address", "ZIPCODE":"address", "EMAIL":"email",
+          "PHONE":"phone", "RRN":"rrn", "SECRET":"secret"}
+MODEL_TYPES = (set(LABELS.values()) - {"secret"}) | {"password","token"}
 _lock = threading.Lock()
 _child = None
 

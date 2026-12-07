@@ -20,16 +20,16 @@ class Privacy(ArchiveFixture, unittest.TestCase):
         self.db.execute("INSERT INTO member VALUES(2,true)")
         cfg=preset("strong")
         cfg["engine"]="local"
-        for key in ("person","address"):
+        for key in cfg["rules"]:
             cfg["rules"][key].update(store="keep",ai="keep")
         with (app.test_client() as browser, patch("archive.views.connect",lambda:nullcontext(self.db)),
               patch("archive.views.require_current_member",return_value=True),
               patch("archive.local_pii.installed") as installed):
             with browser.session_transaction() as session:
                 session.update(uid=2)
-            for available,action,label in [(True,"keep","설치됨 · 이름·주소 모두 허용 (모델 미사용)"),
+            for available,action,label in [(True,"keep","설치됨 · 모델 지원 유형 모두 허용 (모델 미사용)"),
                                            (True,"mask","설치됨 · AI 분석 시 사용"),(False,"mask","미설치")]:
-                cfg["rules"]["person"]["ai"]=action
+                cfg["rules"]["email"]["ai"]=action
                 self.db.execute("UPDATE installation SET privacy_policy=%s",(Jsonb(cfg),))
                 installed.return_value=available
                 html=browser.get("/admin/privacy").get_data(as_text=True)
@@ -62,7 +62,8 @@ class Privacy(ArchiveFixture, unittest.TestCase):
     def test_optional_model_respects_type_and_stage(self):
         cfg=preset("strong")
         cfg["engine"]="local"
-        cfg["rules"]["person"]["store"]="keep"
+        for row in cfg["rules"].values():
+            row["store"]="keep"
         cfg["rules"]["address"]["enabled"]=False
         with patch("archive.local_pii.spans",return_value=[("person",0,3),("address",4,7)]) as detect:
             self.assertEqual(Filter(cfg,"store").text("홍길동 가상로"),"홍길동 가상로")
@@ -71,6 +72,29 @@ class Privacy(ArchiveFixture, unittest.TestCase):
             cfg["level"]="off"
             self.assertEqual(Filter(cfg,"ai").text("홍길동 가상로"),"홍길동 가상로")
             detect.assert_called_once()
+
+    def test_double_check_and_shared_secret_policy(self):
+        cfg=preset("strong")
+        text="비번은 Qv9!mA42"
+        with patch("archive.local_pii.spans",return_value=[("secret",5,len(text))]) as detect:
+            self.assertEqual(Filter(cfg,"ai").text(text),text)
+            detect.assert_not_called()
+            cfg["engine"]="local"
+            cfg["rules"]["password"]["ai"]="replace"
+            cfg["rules"]["token"]["ai"]="block"
+            self.assertEqual(Filter(cfg,"ai").text(text),"비번은 [비밀번호]")
+            cfg["rules"]["password"]["enabled"]=False
+            self.assertEqual(Filter(cfg,"ai").text(text),text)
+            detect.return_value=[("secret",0,8)]
+            with self.assertRaises(Excluded):
+                Filter(cfg,"ai").text("X12ab345")
+            cfg["rules"]["token"]["ai"]="mask"
+            detect.return_value=[("secret",5,13)]
+            self.assertEqual(Filter(cfg,"ai").text("연동키는 X12ab345"),"연동키는 ••••45")
+            for kind in ("email","phone","rrn"):
+                cfg["rules"][kind]["ai"]="remove"
+                detect.return_value=[(kind,0,3)]
+                self.assertEqual(Filter(cfg,"ai").text("가상값 test@example.org")," ")
 
     def test_settings_and_preview(self):
         self.db.execute("INSERT INTO member VALUES(2,true),(3,false)")

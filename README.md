@@ -132,12 +132,12 @@ docker compose exec -T web python -m unittest discover -s tests -v
 - 수집 정책은 새로 수집·수정·가져오는 자료에 적용합니다. 원문에서 제거한 부분은 복구할 수 없습니다. AI 정책은 기존 자료도 다음 분석 요청부터 적용합니다. 이미 생성된 요약과 임베딩은 소급해 갱신하지 않습니다.
 - 수집 단계에서 보호할 유형이 있으면 새 첨부 원본 저장을 생략하고 캡션을 처리합니다. AI 단계에서 보호할 유형이 있으면 원본 이미지의 외부 분석을 보류합니다.
 
-### 선택형 로컬 이름·주소 모델
+### 선택형 로컬 민감정보 모델
 
-기본 규칙은 오프라인으로 동작합니다. 한국어 문맥의 이름·주소까지 탐지하려면 Linux/amd64용 확장을 한 번 준비하세요. 인터넷이 연결된 Docker 환경에서 설치 묶음의 다음 명령을 실행한 뒤 생성된 `privacy-pack` 디렉터리를 NAS 설치 폴더에 복사할 수 있습니다.
+기본 규칙은 오프라인으로 동작합니다. 규칙 검사 뒤에 로컬 모델 탐지를 추가하려면 Linux/amd64용 확장을 한 번 준비하세요. 인터넷이 연결된 Docker 환경에서 설치 묶음의 다음 명령을 실행한 뒤 생성된 `privacy-pack` 디렉터리를 NAS 설치 폴더에 복사할 수 있습니다.
 
 ```sh
 docker buildx build --platform linux/amd64 -f privacy-pack.Dockerfile --output type=local,dest=./privacy-pack .
 ```
 
-기존 Compose 파일 목록의 끝에 `compose.privacy.yaml`을 추가해 같은 프로젝트를 다시 기동합니다. 예를 들어 호스트 네트워크 구성은 `COMPOSE_FILE=compose.yaml:compose.host.yaml:compose.privacy.yaml`입니다. 웹 관리에서 **기본 규칙 + 로컬 이름·주소 모델**을 선택하고 보호할 단계의 사람 이름 또는 주소를 활성화하세요. 추론은 외부 통신 없이 실행되며 사용이 끝나면 약 10초 후 모델 프로세스가 종료됩니다. 확장에는 KoELECTRA KO PII NER INT8 모델 카드와 라이선스가 포함됩니다.
+기존 Compose 파일 목록의 끝에 `compose.privacy.yaml`을 추가해 같은 프로젝트를 다시 기동합니다. 예를 들어 호스트 네트워크 구성은 `COMPOSE_FILE=compose.yaml:compose.host.yaml:compose.privacy.yaml`입니다. 웹 관리에서 **기본 규칙 + 로컬 모델**을 선택하고 보호할 단계의 이름·주소·전화번호·이메일·주민등록번호·비밀번호·API 키 및 토큰을 설정하세요. 모델이 종류를 구별하지 못한 인증정보에는 활성화된 비밀번호·API 키 정책 중 더 강한 처리를 적용합니다. 추론은 외부 통신 없이 실행되며 사용이 끝나면 약 10초 후 모델 프로세스가 종료됩니다. 확장에는 KoELECTRA KO PII NER INT8 모델 카드와 라이선스가 포함됩니다.
