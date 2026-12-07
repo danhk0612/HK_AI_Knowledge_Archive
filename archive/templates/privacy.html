@@ -1,7 +1,7 @@
 {% extends "admin.html" %}
 {% block settings %}
 {% if request.args.get('saved') %}<p role="status">보호 설정을 저장했습니다.</p>{% endif %}
-<form method="post" id="privacy" class="paper editor" data-presets="{{ presets|tojson|forceescape }}">
+<form method="post" action="{{ url_for('privacy_settings') }}" id="privacy" class="paper editor" data-presets="{{ presets|tojson|forceescape }}">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">보호 수준<select name="level">{% for k,v in levels.items() %}<option value="{{ k }}" {% if policy.level==k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
 <label class="field">탐지 방식<select name="engine"><option value="rules">기본 규칙</option><option value="local" {% if policy.engine=="local" %}selected{% endif %} {% if not installed %}disabled{% endif %}>기본 규칙 + 로컬 모델</option></select></label>
@@ -27,5 +27,5 @@
 <label class="field">시험 문구<textarea name="sample" maxlength="4000" rows="3" placeholder="가상의 정보로 시험하세요">{{ sample }}</textarea></label>
 <div class="actions"><button name="action" value="preview">미리보기</button><button class="primary" name="action" value="save">설정 저장</button></div>
 <section id="privacy-preview" aria-live="polite">{% if results is not none %}<h2>미리보기</h2>{% for value,matches in results %}<h3>{{ 'NAS 저장 결과' if loop.first else 'AI 분석 입력' }}</h3><p>{{ '자료 전체 제외' if value is none else value or '(빈 내용)' }}</p>{% if matches %}<small>탐지 유형 · {{ matches|join(', ') }}</small>{% endif %}{% endfor %}{% endif %}</section>
-</form><script src="{{ url_for('static',filename='privacy.js') }}" defer></script>
+</form><script src="{{ url_for('static',filename='privacy.js',v='2') }}" defer></script>
 {% endblock %}

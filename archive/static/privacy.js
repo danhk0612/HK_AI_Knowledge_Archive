@@ -21,12 +21,14 @@ form.addEventListener("submit", async (event) => {
     button.disabled = true;
     preview.textContent = "검사 중…";
     try {
-        const response = await fetch(form.action, {
+        const response = await fetch(form.getAttribute("action"), {
             method: "POST", body: data, headers: {Accept: "application/json"}, cache: "no-store"
         });
         if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
             const page = new DOMParser().parseFromString(await response.text(), "text/html");
-            throw new Error(page.querySelector("main .meta + p")?.textContent || "설정과 로그인 상태를 확인하세요.");
+            throw new Error(page.querySelector("[data-error-detail]")?.textContent
+                || page.querySelector("main h1")?.textContent
+                || "설정과 로그인 상태를 확인하세요.");
         }
         const {results} = await response.json();
         const output = document.createDocumentFragment();
