@@ -2,6 +2,7 @@
 {% block title %}시스템 관리 · {{ site_name }}{% endblock %}
 {% block content %}
 <h1>시스템 관리</h1>
+<p><a href="{{ url_for('privacy_settings') }}">민감정보 보호 설정</a></p>
 <details class="admin-group" name="admin-section" id="settings-telegram"><summary>Telegram 연결·수집</summary>
 <h2>Telegram 연결</h2><p><a href="{{ url_for('recover_connection') }}">연결 점검 · 복구 · 그룹 이전</a></p>
 <p>수신기 {{ '준비됨' if receiver_status.ready else '대기 중' }} · 마지막 수신 {% if receiver_status.last_received %}<time datetime="{{ receiver_status.last_received.isoformat() }}">{{ receiver_status.last_received.strftime('%Y.%m.%d %H:%M %Z') }}</time>{% else %}기록 없음{% endif %} · 첨부 색인 대기 {{ receiver_status.pending_files }}건</p>

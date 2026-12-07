@@ -10,6 +10,7 @@ from pathlib import Path
 import requests
 import tdjson
 
+from archive.local_pii import DetectorUnavailable
 from archive.consent import receive_event, telegram_human_member
 from archive.commands import ALIASES, COMMANDS, parse_command
 from archive.db import RECEIVER_LOCK, connect
@@ -130,7 +131,11 @@ def listen(chat, token, api_id, api_hash,revision,guard,offset=0):
                     return
                 params["message_id"]=mid-offset
             send(method,**params)
-        receive_event(db,upgraded_event(event,chat,offset) if offset else event,chat,archive_send,human_command=telegram_human_member)
+        try:
+            with db.transaction():
+                receive_event(db,upgraded_event(event,chat,offset) if offset else event,chat,archive_send,human_command=telegram_human_member)
+        except DetectorUnavailable as error:
+            print(str(error),flush=True)
 
     closing = False
     def close(*_):

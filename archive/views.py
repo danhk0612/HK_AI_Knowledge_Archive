@@ -36,6 +36,8 @@ from archive.db import ANALYSIS_LOCK, connect
 from archive.credentials import unseal
 from archive.setup import pair_chat, bot_form, digest, oidc_form, telegram
 from archive.lifecycle import FILES, LOCK, invalidate_sources, withdraw
+from archive import privacy
+from psycopg.types.json import Jsonb
 from archive.topics import change_topic
 from archive.transfer import export_zip, import_zip, date_range
 
@@ -84,6 +86,10 @@ def web_search_condition(text):
 
 
 def register(app):
+    @app.errorhandler(privacy.local_pii.DetectorUnavailable)
+    def privacy_unavailable(error):
+        return render_template("error.html",code=503,title="민감정보 검사 보류",detail=str(error)),503
+
     @app.context_processor
     def site_identity():
         if not hasattr(g, "site_name"):
@@ -153,6 +159,11 @@ def register(app):
                        (chat,actor))
 
     def save_display_name(db, actor, name):
+        try:
+            name=privacy.Filter(privacy.read_policy(db),"store").text(name,"person")
+        except privacy.Excluded:
+            db.execute("DELETE FROM member_profile WHERE id=%s",(actor,))
+            return
         if name:
             db.execute("""INSERT INTO member_profile VALUES (%s,%s) ON CONFLICT(id)
                           DO UPDATE SET name=excluded.name""", (actor, name))
@@ -473,6 +484,49 @@ def register(app):
         except Unavailable as error:
             return {"error": str(error)}, 503
 
+    @app.route("/admin/privacy", methods=["GET","POST"])
+    @authenticated
+    def privacy_settings():
+        if not g.db.execute("SELECT 1 FROM member WHERE id=%s AND admin",(g.actor,)).fetchone():
+            abort(403)
+        policy = privacy.read_policy(g.db)
+        results = None
+        sample = ""
+        if request.method=="POST":
+            try:
+                policy = privacy.from_form(request.form)
+            except ValueError as error:
+                abort(400,str(error))
+            if policy["engine"]=="local" and policy["level"]!="off":
+                if not privacy.local_pii.installed():
+                    abort(400,"로컬 모델 확장을 먼저 설치하세요.")
+                privacy.local_pii.spans("로컬 모델 점검")
+            if request.form.get("action")=="save":
+                if policy["level"]=="off" or policy["engine"]=="rules":
+                    privacy.local_pii.stop()
+                g.db.execute("SELECT pg_advisory_xact_lock(%s)",(LOCK,))
+                g.db.execute("UPDATE installation SET privacy_policy=%s",(Jsonb(policy),))
+                return redirect(url_for("privacy_settings",saved="1"))
+            if request.form.get("action")!="preview":
+                abort(400)
+            sample=request.form.get("sample","")
+            if len(sample)>4000:
+                abort(400,"미리보기 문구는 4000자 이내로 입력하세요.")
+            results=[]
+            value=sample
+            for stage in ("store","ai"):
+                guard=privacy.Filter(policy,stage)
+                try:
+                    value=guard.text(value) if value is not None else None
+                except privacy.Excluded:
+                    value=None
+                results.append((value,sorted(guard.matched)))
+        response=make_response(render_template("privacy.html",policy=policy,results=results,sample=sample,
+            installed=privacy.local_pii.installed(),actions=privacy.ACTIONS,levels=privacy.LEVELS,types=privacy.RULES,
+            presets={level:privacy.preset(level)["rules"] for level in ("off","standard","strong")}))
+        response.cache_control.no_store=True
+        return response
+
     @app.route("/admin", methods=["GET", "POST"])
     @authenticated
     def admin():
@@ -573,7 +627,7 @@ def register(app):
                 g.db.execute("UPDATE retention SET days=NULL")
                 setup_token = secrets.token_urlsafe(32)
                 state = g.db.execute("""UPDATE installation SET complete=false,site_name=NULL,chat_mode=NULL,installer_id=NULL,
-                    selected_chat=NULL,telegram_credentials=NULL,oidc_credentials=NULL,pending_oidc=NULL,
+                    selected_chat=NULL,telegram_credentials=NULL,oidc_credentials=NULL,pending_oidc=NULL,privacy_policy=NULL,
                     text_kib=NULL,file_mib=NULL,extensions=DEFAULT,cleanup_extensions=DEFAULT,
                     last_received=NULL,previous_group=NULL,code_hash=NULL,session_hash=%s,challenge=NULL,challenge_until=NULL,bot_username=NULL,
                     generation=generation+1,receiver_revision=receiver_revision+1,session_revision=session_revision+1
@@ -1114,8 +1168,13 @@ def register(app):
         item = room_access(g.db, rid, g.actor)
         if request.method == "POST":
             action = request.form["action"]
+            if action in ("ask","post"):
+                try:
+                    stored_body=privacy.Filter(privacy.read_policy(g.db),"store").text(request.form["body"])
+                except privacy.Excluded:
+                    abort(400,"민감정보 보호 설정으로 대화방 입력을 제외했습니다.")
             if action == "ask":
-                question = request.form["body"].strip()
+                question = stored_body.strip()
                 if not 0 < len(question) <= 4000:
                     abort(400)
                 # Only user-authored entries in this room can be used as context.
@@ -1136,13 +1195,17 @@ def register(app):
                                            members=room_members(item,rid), error=str(error), draft=question), 503
                 g.db.execute("SELECT pg_advisory_xact_lock(897663)")
                 room_access(g.db, rid, g.actor)
+                try:
+                    protected_response=privacy.Filter(privacy.read_policy(g.db),"store").text(response)
+                except privacy.Excluded:
+                    abort(400,"민감정보 보호 설정으로 대화방 답변을 제외했습니다.")
                 g.db.execute(
                     "INSERT INTO chat_entry(room,author,body) VALUES (%s,%s,%s)",
                     (rid, g.actor, question),
                 )
                 entry = g.db.execute(
                     "INSERT INTO chat_entry(room,author,body,generated) VALUES (%s,%s,%s,true) RETURNING id",
-                    (rid, g.actor, response),
+                    (rid, g.actor, protected_response),
                 ).fetchone()["id"]
                 for mid in ids:
                     g.db.execute(
@@ -1152,7 +1215,7 @@ def register(app):
             elif action == "post":
                 g.db.execute(
                     "INSERT INTO chat_entry(room,author,body) VALUES (%s,%s,%s)",
-                    (rid, g.actor, request.form["body"]),
+                    (rid, g.actor, stored_body),
                 )
             elif item["owner"] != g.actor:
                 abort(403)

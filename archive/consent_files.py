@@ -6,6 +6,7 @@ import os
 import requests
 
 from archive.lifecycle import FILES, LOCK, apply
+from archive.privacy import Filter, read_policy
 
 
 def eligible_source(msg):
@@ -118,11 +119,15 @@ def queue_file(db, msg, send, *, new, check_group=group_allows_files):
     if row and (new or row["deleted"]):
         return True
     version = max(msg["date"], msg.get("edit_date", 0), row["version"] + 1 if row else 0)
+    guard = Filter(read_policy(db),"store")
     if not apply(db, chat, mid, version, author=author,
                  sent_at=datetime.fromtimestamp(msg["date"], UTC), kind=kind,
                  body=caption if allowed else "", bot_source=bot,
-                 metadata=source_metadata(msg) if allowed else None):
+                 metadata=source_metadata(msg) if allowed else None,privacy=guard,
+                 files=[(filename,None)] if guard.rules else ()):
         return False
+    if guard.rules:
+        return True
     db.execute("UPDATE message SET file_status='unavailable' WHERE chat=%s AND id=%s", (chat, mid))
     if allowed is None:
         send("setAlarm", seconds=60, **{"@extra": {"retry_file_chat": chat, "mid": mid, "version": version}})
@@ -150,6 +155,7 @@ def finish_file(db, event, send, *, root=FILES):
         if not row:
             return False
         with open(local["path"], "rb") as stream:
+            guard = Filter(read_policy(db),"store")
             limits = collection_limits(db)
             if (not file_allowed(limits, extra["filename"], os.fstat(stream.fileno()).st_size)
                     or not text_allowed(limits, row["body"] or "")):
@@ -157,8 +163,10 @@ def finish_file(db, event, send, *, root=FILES):
                 return False
             if not apply(db, chat, mid, row["version"] + 1, author=row["author"],
                          kind=row["kind"], sent_at=row["sent_at"], body=row["body"],
-                         files=[(extra["filename"], stream)], bot_source=row["bot_source"], metadata=row["metadata"], root=root):
+                         files=[(extra["filename"], stream)], bot_source=row["bot_source"], metadata=row["metadata"], root=root,privacy=guard):
                 return False
+        if guard.rules:
+            return True
         db.execute("UPDATE message SET file_status='ready' WHERE chat=%s AND id=%s", (chat, mid))
         return True
     finally:

@@ -8,7 +8,7 @@ from tempfile import TemporaryFile
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 from zoneinfo import ZoneInfo
 
-from psycopg.types.json import Jsonb
+from archive.privacy import Excluded, Filter, read_policy
 from werkzeug.exceptions import BadRequest
 
 from archive.lifecycle import FILES, LOCK, apply
@@ -129,6 +129,14 @@ def add_record(db, archive, chat, row, ts, include_files, root):
                       (chat,author,mid,chat,author,ts)).fetchone():
         return False
     files = row["files"] if include_files else []
+    guard = Filter(read_policy(db),"store")
+    if guard.rules:
+        try:
+            for item in files:
+                guard.text(item["name"])
+        except Excluded:
+            return False
+        files = []
     origins = row.get("origins",[]) if desktop else []
     if desktop:
         if not origins or any(not isinstance(s,str) or len(s)!=64 for s in origins):
@@ -162,15 +170,15 @@ def add_record(db, archive, chat, row, ts, include_files, root):
                 raise ValueError
             attachments.append((name, opened.enter_context(archive.open(path))))
         if not apply(db,chat,mid,version,author=author,sent_at=ts,kind=row["kind"],
-                     body=row["body"],files=attachments,root=root):
+                     body=row["body"],metadata=row["metadata"],files=attachments,root=root,privacy=guard):
             return False
     digests = sorted((r["filename"], r["digest"]) for r in db.execute(
         "SELECT filename,digest FROM attachment WHERE chat=%s AND id=%s", (chat,mid)))
     if digests != sorted((f["name"], f["sha256"]) for f in files):
         raise ValueError
-    status = "ready" if files else ("unavailable" if row["file_status"] or row["files"] else None)
-    db.execute("UPDATE message SET file_status=%s,metadata=%s,desktop=%s,origin_chat=%s WHERE chat=%s AND id=%s",
-               (status, Jsonb(row["metadata"]) if row["metadata"] is not None else None,desktop,row.get("origin_chat",chat),chat,mid))
+    status = None if guard.rules else "ready" if files else ("unavailable" if row["file_status"] or row["files"] else None)
+    db.execute("UPDATE message SET file_status=%s,desktop=%s,origin_chat=%s WHERE chat=%s AND id=%s",
+               (status,desktop,row.get("origin_chat",chat),chat,mid))
     for fingerprint in origins:
         db.execute("INSERT INTO desktop_origin VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(chat,fingerprint,mid))
     return True

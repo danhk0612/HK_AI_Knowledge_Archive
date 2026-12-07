@@ -2,6 +2,7 @@ import json
 
 from archive.ai import call
 from archive.db import ANALYSIS_LOCK
+from archive.privacy import Excluded, Filter, read_policy
 
 
 def summarize_group(db, invoke=call):
@@ -21,8 +22,17 @@ def summarize_group(db, invoke=call):
     args = (group["day"], group["topic"])
     rows = db.execute(query, args).fetchall()
     # Use bounded groups of summaries; retain provenance for every contributing source.
-    fragments = [f'#{r["id"]} {r["summary"][:500]}' for r in rows]
-    while True:
+    guard=Filter(read_policy(db),"ai")
+    fragments=[]
+    for row in rows:
+        try:
+            summary=guard.text(row["summary"])
+        except Excluded:
+            continue
+        if summary.strip():
+            fragments.append(f'#{row["id"]} {summary[:500]}')
+    combined=["민감정보 보호 설정으로 요약할 자료가 없습니다."]
+    while fragments:
         combined = []
         for start in range(0, len(fragments), 20):
             _, result = invoke(

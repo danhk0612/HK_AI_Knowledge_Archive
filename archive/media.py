@@ -5,7 +5,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from archive.ai import QuestionBudget, Unavailable
+from archive.ai import PrivacyBlocked, QuestionBudget, Unavailable
+from archive.privacy import Excluded, Filter, read_policy
 from archive.lifecycle import FILES, LOCK
 
 
@@ -70,4 +71,8 @@ def searchable_text(db, row, invoke, root=FILES):
                 parts.append(stream.read(32000).decode("utf-8", errors="replace"))
         elif row["kind"] == "photo" and path.stat().st_size <= 4 * 1024 * 1024:
             parts.append(photo_description(db,{**item,"version":row["version"]},path,invoke))
-    return "\n".join(parts).strip()[:16000]
+    try:
+        text = Filter(read_policy(db),"ai").text("\n".join(parts).strip())
+    except Excluded as error:
+        raise PrivacyBlocked(str(error)) from None
+    return text[:16000]

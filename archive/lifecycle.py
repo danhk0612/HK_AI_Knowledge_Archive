@@ -3,6 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 from psycopg.types.json import Jsonb
+from archive.privacy import Excluded, Filter, read_policy
 
 LOCK = 897663
 FILES = Path("/files")
@@ -80,6 +81,7 @@ def apply(
     bot_source=False,
     files=(),
     root=FILES,
+    privacy=None,
 ):
     """Apply a normalized, ordered source event inside the caller's transaction."""
     db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
@@ -95,6 +97,21 @@ def apply(
     ).fetchone()
     if old and (old["deleted"] or (not deleted and old["version"] >= version)):
         return False
+    excluded = False
+    if not deleted:
+        guard = privacy if privacy is not None else Filter(read_policy(db),"store")
+        if guard.rules:
+            try:
+                body = guard.text(body)
+                kind = guard.text(kind)
+                metadata = guard.tree(metadata)
+                for filename,_ in files:
+                    guard.text(filename)
+                files = ()
+            except Excluded:
+                if not old:
+                    return False
+                deleted = excluded = True
     if deleted and old:
         version = max(version, old["version"])
     invalidate_sources(db, chat, [message_id], deleted)
@@ -130,4 +147,4 @@ def apply(
                 "INSERT INTO attachment VALUES (%s,%s,%s,%s,%s)",
                 (*key, object_key, filename, digest.hexdigest()),
             )
-    return True
+    return not excluded

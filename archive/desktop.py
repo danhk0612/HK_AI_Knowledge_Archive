@@ -10,8 +10,10 @@ from zipfile import BadZipFile, ZipFile, is_zipfile
 from werkzeug.exceptions import BadRequest
 
 from archive.credentials import telegram_settings
+from archive.local_pii import DetectorUnavailable
 from archive.reconnect import message_offset
 from archive.lifecycle import FILES, LOCK, apply
+from archive.privacy import Excluded, Filter, read_policy
 from archive.transfer import source_chat, transfer_start
 
 
@@ -51,11 +53,48 @@ def body_text(value):
     return "".join(part if isinstance(part,str) else part["text"] for part in value)
 
 
+def stage_protected_export(db, stream, output, policy):
+    """Write only the selected conversation's protected JSON to the job volume."""
+    chat = source_chat(db)
+    with ExitStack() as stack:
+        manifest, _, _ = file_members(stream,stack)
+        raw = manifest.read(MAX_JSON_BYTES+1)
+        if len(raw)>MAX_JSON_BYTES:
+            raise BadRequest("가져오기 JSON 크기를 확인하세요.")
+        data=json.loads(raw)
+    records=data["chats"]["list"] if "chats" in data else [data]
+    selected=[r for r in records if matches(db,chat,r)]
+    if len(selected)!=1:
+        raise BadRequest("연결된 대화를 확인하세요.")
+    record=selected[0]
+    kept=[]
+    for row in record["messages"]:
+        guard=Filter(policy,"store")
+        try:
+            clean={k:v for k,v in row.items() if k in ("id","date_unixtime","type","from_id","actor_id",
+                "from","actor","media_type","location_information","contact_information","poll","action")}
+            clean["text"]=body_text(row.get("text",""))
+            path=row.get("photo") or row.get("file")
+            if path:
+                guard.text(path)
+                clean["photo" if row.get("photo") else "file"]="(첨부 제외)"
+            kept.append(guard.tree(clean))
+        except Excluded:
+            # Retain non-content identifiers used to verify a personal export.
+            kept.append({k:row[k] for k in ("id","date_unixtime","from_id") if k in row}
+                        | {"type":"excluded","text":""})
+            continue
+    clean_record={"id":record["id"],"type":record["type"],"messages":kept}
+    for part in json.JSONEncoder(ensure_ascii=False,separators=(",",":")).iterencode(clean_record):
+        output.write(part.encode("utf-8"))
+
+
 def desktop_import(db, stream, start, end, include_files, *, save=False, root=FILES):
     chat = source_chat(db)
     if save:
         db.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
     start = transfer_start(db,start)
+    policy = read_policy(db)
     counts = dict(selected=0,added=0,duplicate=0,missing=0,excluded=0,unsupported=0)
     try:
         with ExitStack() as stack:
@@ -72,7 +111,10 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
             if len(candidates) != 1:
                 raise BadRequest("현재 연결된 대화를 이 파일에서 식별할 수 없습니다.")
             record, = candidates
-            counts["name"] = str(record.get("name") or chat)[:160]
+            try:
+                counts["name"] = Filter(policy,"store").text(str(record.get("name") or chat)[:160])
+            except Excluded:
+                counts["name"] = "대화"
             offset=message_offset(db,chat)
             unknown = db.execute("""SELECT EXISTS(SELECT 1 FROM message WHERE chat=%s AND deleted
                 AND deleted_fingerprint IS NULL) uncertain,min(accepted_at) since
@@ -91,6 +133,7 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                 sender = row.get("from_id") or row.get("actor_id") or ""
                 author = int(sender[4:]) if re.fullmatch(r"user[0-9]{1,18}",sender) else None
                 body = body_text(row.get("text",""))
+                original_body = body
                 path = row.get("photo") or row.get("file")
                 kind = ("photo" if row.get("photo") else row.get("media_type") or "document") if path else "text"
                 kind = {"video_file":"video","audio_file":"audio","voice_message":"voice_note",
@@ -102,6 +145,20 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                     if field in row:
                         kind = category
                         metadata[category] = row[field]
+                guard = Filter(policy,"store")
+                original_kind = kind
+                if guard.rules:
+                    metadata.pop("export",None)
+                    try:
+                        body = guard.text(body)
+                        kind = guard.text(kind)
+                        guard.tree(metadata)
+                        if path:
+                            guard.text(path)
+                    except Excluded:
+                        counts["excluded"] += 1
+                        continue
+                    path = None
                 # Negative Desktop IDs belong to pre-upgrade history, outside the current TDLib ID space.
                 shared_ids = supergroup and rid > 0
                 if shared_ids:
@@ -126,13 +183,14 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                     mid = previous["id"]
                 elif not shared_ids:
                     erased = db.execute("""SELECT id FROM message WHERE chat=%s AND origin_chat=chat AND deleted AND
-                        deleted_fingerprint=source_fingerprint(%s,%s,%s,%s) LIMIT 1""",
-                        (chat,author,ts,kind,body)).fetchone()
+                        deleted_fingerprint IN (source_fingerprint(%s,%s,%s,%s),source_fingerprint(%s,%s,%s,%s)) LIMIT 1""",
+                        (chat,author,ts,kind,body,author,ts,kind,original_body)).fetchone()
                     if erased:
                         counts["excluded"] += 1
                         continue
                     live = db.execute("""SELECT id FROM message WHERE chat=%s AND origin_chat=chat AND NOT desktop AND NOT deleted AND author=%s
-                        AND sent_at=%s AND body=%s AND kind=%s LIMIT 2""",(chat,author,ts,body,kind)).fetchall()
+                        AND sent_at=%s AND body IN (%s,%s) AND kind=%s LIMIT 2""",
+                        (chat,author,ts,body,original_body,kind)).fetchall()
                     if len(live)>1:
                         counts["unsupported"] += 1
                         continue
@@ -150,8 +208,9 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                     continue
                 with ExitStack() as opened:
                     files = [(PurePosixPath(path).name,opened.enter_context(archive.open(info)))] if available else []
+                    # The protected body is also used for duplicate detection above.
                     accepted = apply(db,chat,mid,old["version"]+1 if fill else int(ts.timestamp()),author=author,
-                                     sent_at=ts,kind=kind,body=body,metadata=metadata,files=files,root=root)
+                                     sent_at=ts,kind=original_kind,body=original_body,metadata=metadata,files=files,root=root,privacy=guard)
                 if accepted:
                     status = "ready" if available else "unavailable" if path else None
                     db.execute("UPDATE message SET desktop=true,file_status=%s WHERE chat=%s AND id=%s",(status,chat,mid))
@@ -159,6 +218,8 @@ def desktop_import(db, stream, start, end, include_files, *, save=False, root=FI
                     counts["added"] += 1
                 else:
                     counts["excluded"] += 1
+    except DetectorUnavailable:
+        raise
     except (ValueError,TypeError,KeyError,AttributeError,BadZipFile,OverflowError,RuntimeError):
         raise BadRequest("Telegram Desktop에서 JSON 형식으로 다시 내보내세요. 미디어는 JSON과 함께 ZIP으로 압축하세요.") from None
     return counts

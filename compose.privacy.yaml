@@ -1,0 +1,11 @@
+services:
+  web:
+    volumes: [./privacy-pack:/opt/hk-pii:ro]
+  maintenance:
+    volumes: [./privacy-pack:/opt/hk-pii:ro]
+  analysis:
+    volumes: [./privacy-pack:/opt/hk-pii:ro]
+  telegram:
+    volumes: [./privacy-pack:/opt/hk-pii:ro]
+  telegram-questions:
+    volumes: [./privacy-pack:/opt/hk-pii:ro]

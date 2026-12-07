@@ -9,3 +9,4 @@ __pycache__/
 private/
 *.session
 *.patch
+/privacy-pack/

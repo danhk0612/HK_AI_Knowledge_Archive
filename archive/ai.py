@@ -8,12 +8,18 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from archive.local_pii import DetectorUnavailable
 from archive.search import literal_matches
 from archive.credentials import seal, unseal
 from archive.db import connect
+from archive.privacy import Excluded, Filter, read_policy
 
 
 class Unavailable(Exception):
+    pass
+
+
+class PrivacyBlocked(Unavailable):
     pass
 
 
@@ -142,6 +148,10 @@ def call(role, payload):
         if not settings["enabled"] or not has_key(settings):
             raise Unavailable("선택한 AI 연결이 꺼져 있거나 API 키가 없습니다.")
         key = gateway_key(settings)
+        try:
+            payload = Filter(read_policy(db),"ai").payload(payload)
+        except (Excluded, DetectorUnavailable) as error:
+            raise PrivacyBlocked(str(error)) from None
         policy, entry = reserve(db, role)
     endpoint = "embeddings" if role == "embedding" else "chat/completions"
     data = {**payload, "model": policy["model"]}
@@ -405,7 +415,7 @@ def reply_evidence(db, ids, versions, since=None, until=None, *, live_only=False
             SELECT chat,parent,child FROM archive_reply WHERE parent=ANY(%(ids)s)
             UNION ALL SELECT chat,parent,child FROM archive_reply WHERE child=ANY(%(ids)s))
         SELECT DISTINCT ON (s.id) s.id,s.version,s.sent_at,p.name AS author,NULL AS topic,
-            concat('[원문 #',l.parent,' ← 답장 #',l.child,'] ',left(s.body,1200)) AS body
+            concat('[원문 #',l.parent,' ← 답장 #',l.child,'] ',s.body) AS body
         FROM links l JOIN ai_source s ON s.chat=l.chat AND
             s.id=CASE WHEN l.parent=ANY(%(ids)s) THEN l.child ELSE l.parent END
         LEFT JOIN member_profile p ON p.id=s.author
@@ -488,6 +498,7 @@ def answer(db, question, invoke=call, *, role="web_chat", history=(), source_ver
 
     changed = "답변 생성 중 원본이 변경되었습니다. 다시 질문해 주세요."
     searched = set()
+    evidence_guard = Filter(read_policy(db),"ai")
     while queries and len(searched)<3:
         for query in queries:
             if query in searched or len(searched)>=3:
@@ -506,7 +517,12 @@ def answer(db, question, invoke=call, *, role="web_chat", history=(), source_ver
                 mid = row["id"]
                 if mid in rows and rows[mid]["version"]!=row["version"]:
                     return changed, []
-                body = row["body"]
+                try:
+                    body = evidence_guard.text(row["body"])
+                except DetectorUnavailable as error:
+                    raise PrivacyBlocked(str(error)) from None
+                except Excluded:
+                    continue
                 excerpt = evidence_excerpt(body,terms,question)
                 if mid in rows:
                     source = context["sources"][rows[mid]["index"]]

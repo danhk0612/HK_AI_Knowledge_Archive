@@ -133,3 +133,4 @@ NAS 격리 PostgreSQL과 외부 네트워크가 차단된 새 이미지에서 �
 - v1.4.0 앱·TDLib 수신기 이미지를 GHCR에 Linux/amd64로 게시했다. 공개 릴리스의 설치 묶음으로 빈 Docker 인증 설정과 별도 NAS Compose 프로젝트에서 DB·웹·유지관리·분석·수신기 기동, 설치 마법사와 TDLib 로드를 확인했다.
 - v1.4.1에서 전체·역할별 월 한도와 호출 예약액을 각각 생략할 수 있다. 격리 시험 `test_gateways.Gateways.test_optional_budgets`로 8개 입력 조합과 월 한도 0의 차단을 확인한다.
 - 전체 채팅의 작성 시각을 누르면 앞뒤 30분을 시간순으로 조회한다. 분 단위 검색과 기존 날짜 링크의 호환성은 NAS 격리 DB에서 `test_features.Features.test_timeline_surrounding_minutes`로 검증했다. 운영 DB의 실행 계획에서 시간 범위에 기존 `msg_newest` 인덱스를 사용하는 것을 확인했다.
+- 민감정보 보호 설정과 DB 변경 043을 추가했다. 수집·저장과 외부 AI 입력을 유형별로 보호한다. NAS J4125에서 합성 한국어 문구로 선택형 로컬 모델의 오프라인 추론을 확인했다. 운영 적용 전 상태다.

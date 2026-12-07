@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from psycopg.types.json import Jsonb
+from archive.privacy import Filter, read_policy
 
 from archive.lifecycle import apply
 
@@ -50,19 +50,6 @@ def receive(db, update, approved_authors, *, root, files=()):
     position = update["update_id"]
     # Telegram update IDs can jump after idle periods. Use source time first.
     version = int(msg.get("edit_date", msg["date"])) * 2**32 + position
-    if not apply(
-        db,
-        chat,
-        mid,
-        version,
-        author=author["id"],
-        sent_at=datetime.fromtimestamp(msg["date"], UTC),
-        kind=kind,
-        body=msg.get("text", msg.get("caption", "")),
-        files=files,
-        root=root,
-    ):
-        return False
     metadata = {
         k: msg[k]
         for k in ("media_group_id", "message_thread_id", "entities", "caption_entities")
@@ -72,6 +59,20 @@ def receive(db, update, approved_authors, *, root, files=()):
         metadata["reply_id"] = msg["reply_to_message"].get("message_id")
     if kind != "text":
         metadata[kind] = msg[kind]
+    guard = Filter(read_policy(db),"store")
+    if not apply(
+        db,
+        chat,
+        mid,
+        version,
+        author=author["id"],
+        sent_at=datetime.fromtimestamp(msg["date"], UTC),
+        kind=kind,
+        body=msg.get("text", msg.get("caption", "")),
+        files=files, metadata=metadata, privacy=guard,
+        root=root,
+    ):
+        return False
     binary = kind in (
         "photo",
         "video",
@@ -82,10 +83,10 @@ def receive(db, update, approved_authors, *, root, files=()):
         "sticker",
         "video_note",
     )
-    status = ("ready" if files else "unavailable") if binary else None
+    status = ("ready" if files else "unavailable") if binary and not guard.rules else None
     db.execute(
-        "UPDATE message SET metadata=%s,file_status=%s WHERE chat=%s AND id=%s",
-        (Jsonb(metadata), status, chat, mid),
+        "UPDATE message SET file_status=%s WHERE chat=%s AND id=%s",
+        (status, chat, mid),
     )
     db.execute(
         """INSERT INTO ingestion_cursor VALUES(%s,%s) ON CONFLICT(chat) DO UPDATE SET

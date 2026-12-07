@@ -8,8 +8,10 @@ from psycopg import DataError, IntegrityError
 from psycopg.types.json import Jsonb
 from werkzeug.exceptions import BadRequest, Conflict
 
+from archive.local_pii import DetectorUnavailable
 from archive.db import connect
-from archive.desktop import desktop_import
+from archive.desktop import desktop_import, stage_protected_export
+from archive.privacy import Filter, read_policy
 from archive.lifecycle import FILES
 from archive.transfer import source_chat
 
@@ -27,7 +29,11 @@ def enqueue(db, stream, start, end, files, actor, selected, root=FILES):
     # A temporary file and atomic rename keep incomplete uploads away from the worker.
     with NamedTemporaryFile(dir=root, prefix="desktop-stage-", delete=False) as temp:
         try:
-            shutil.copyfileobj(stream, temp, length=1024**2)
+            policy=read_policy(db)
+            if Filter(policy,"store").rules:
+                stage_protected_export(db,stream,temp,policy)
+            else:
+                shutil.copyfileobj(stream, temp, length=1024**2)
             temp.flush()
             os.fsync(temp.fileno())
         except BaseException:
@@ -58,8 +64,8 @@ def process_job(root=FILES):
                     with (root / f"desktop-job-{row['job_id']}").open("rb") as upload:
                         result = desktop_import(db,upload,row["start_at"],row["end_at"],row["include_files"],save=True,root=root)
                     db.execute("UPDATE desktop_import_job SET result=%s",(Jsonb(result),))
-            except (BadRequest, OSError, ValueError, DataError, IntegrityError) as exc:
-                error = exc.description if isinstance(exc,BadRequest) else "업로드 파일 형식과 NAS 저장 공간을 확인하세요."
+            except (DetectorUnavailable, BadRequest, OSError, ValueError, DataError, IntegrityError) as exc:
+                error = str(exc) if isinstance(exc,DetectorUnavailable) else exc.description if isinstance(exc,BadRequest) else "업로드 파일 형식과 NAS 저장 공간을 확인하세요."
                 db.execute("UPDATE desktop_import_job SET error=%s",(error,))
     # Do this after commit. A terminated worker can retry the original request.
     with connect() as db:

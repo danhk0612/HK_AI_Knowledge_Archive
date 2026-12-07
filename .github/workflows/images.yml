@@ -61,11 +61,11 @@ jobs:
       - name: Package installer and Compose files
         run: |
           mkdir -p "$RUNNER_TEMP/kit"
-          cp install.sh compose.yaml compose.host.yaml .env.example LICENSE "$RUNNER_TEMP/kit/"
+          cp install.sh compose.yaml compose.host.yaml compose.privacy.yaml privacy-pack.Dockerfile .env.example LICENSE "$RUNNER_TEMP/kit/"
           cd "$RUNNER_TEMP/kit"
           printf '%s\n' "$TAG" > IMAGE_TAG
           sed -i "s/:-v[0-9][^}]*}/:-$TAG}/g" compose.yaml
-          tar czf "$GITHUB_WORKSPACE/hk-ai-knowledge-archive-install.tar.gz" install.sh compose.yaml compose.host.yaml .env.example LICENSE IMAGE_TAG
+          tar czf "$GITHUB_WORKSPACE/hk-ai-knowledge-archive-install.tar.gz" install.sh compose.yaml compose.host.yaml compose.privacy.yaml privacy-pack.Dockerfile .env.example LICENSE IMAGE_TAG
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ env.TAG }}
