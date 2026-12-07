@@ -6,12 +6,42 @@ from unittest.mock import patch
 from test_archive import ArchiveFixture
 
 from archive.ai import Unavailable, call, configure_gateway, refresh_analysis, request_backlog
-from archive.daily import process_one
+from archive.daily import analysis_step, process_one
 from archive.lifecycle import apply
 from archive.web import app
 
 
 class Gateways(ArchiveFixture, unittest.TestCase):
+    def test_analysis_interval(self):
+        self.db.execute("INSERT INTO member VALUES(2,true)")
+        with (app.test_client() as client,patch("archive.views.connect",lambda:nullcontext(self.db)),
+              patch("archive.views.require_current_member",return_value=True),
+              patch("archive.daily.process_one",return_value=False) as process,
+              patch("archive.daily.reindex_one",return_value=False),
+              patch("archive.daily.summarize_group",return_value=False)):
+            with client.session_transaction() as session:
+                session.update(uid=2,csrf="test")
+            def save(value):
+                return client.post("/admin",data={"csrf":"test","action":"backlog_options","interval_minutes":value}).status_code
+            self.assertEqual(save("-1"),400)
+            self.assertEqual(save("5"),302)
+            self.db.execute("UPDATE analysis_control SET ready=true")
+            self.assertGreater(analysis_step(self.db),0)
+            process.assert_called_once_with(self.db,queue="requested")
+            self.db.execute("UPDATE analysis_control SET next_run_at=now()-interval '1 minute'")
+            analysis_step(self.db)
+            process.assert_called_with(self.db)
+            self.assertTrue(self.db.execute("SELECT next_run_at>now() AS scheduled FROM analysis_control").fetchone()["scheduled"])
+            self.assertEqual(save("0"),302)
+            process.side_effect=lambda db,queue="daily": queue=="daily"
+            self.assertEqual(analysis_step(self.db),0)
+            self.db.execute("UPDATE analysis_control SET ready=false")
+            process.reset_mock()
+            self.assertEqual(analysis_step(self.db),60)
+            process.assert_not_called()
+            self.assertEqual(save(""),302)
+            self.assertIsNone(self.db.execute("SELECT interval_minutes FROM analysis_control").fetchone()["interval_minutes"])
+
     def setUp(self):
         super().setUp()
         self.db.execute("INSERT INTO ai_limit VALUES(true, 2)")

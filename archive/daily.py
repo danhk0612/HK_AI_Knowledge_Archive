@@ -137,16 +137,39 @@ def reindex_one(db, invoke=call):
     return True
 
 
+def analysis_step(db):
+    control = db.execute("""SELECT ready,interval_minutes,
+        extract(epoch FROM next_run_at-clock_timestamp()) AS remaining FROM analysis_control""").fetchone()
+    if not control["ready"]:
+        return 60
+    if process_one(db, queue="requested") or reindex_one(db):
+        return 0
+    minutes = control["interval_minutes"]
+    if minutes is None:
+        if datetime.now().hour != int(os.getenv("DAILY_HOUR", "2")):
+            return 60
+    elif minutes and control["remaining"] and control["remaining"]>0:
+        return min(60,float(control["remaining"]))
+    if process_one(db) or summarize_group(db):
+        return 0
+    if minutes:
+        db.execute("""UPDATE analysis_control SET next_run_at=clock_timestamp()+make_interval(mins=>interval_minutes)
+            WHERE interval_minutes=%s AND (next_run_at IS NULL OR next_run_at<=clock_timestamp())""",(minutes,))
+    return 60
+
+
 if __name__ == "__main__":
-    while True:
-        try:
-            with connect() as db:
-                if db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]:
-                    if process_one(db, queue="requested") or reindex_one(db):
-                        continue
-                    if datetime.now().hour == int(os.getenv("DAILY_HOUR", "2")):
-                        if process_one(db) or summarize_group(db):
-                            continue
-        except (Unavailable, ValueError, KeyError):
-            print("AI 자료 처리가 보류되었습니다.", flush=True)
-        time.sleep(60)
+    with connect() as listener:
+        listener.autocommit = True
+        listener.execute("LISTEN archive_analysis")
+        while True:
+            try:
+                with connect() as db:
+                    delay = analysis_step(db)
+            except (Unavailable, ValueError, KeyError):
+                print("AI 자료 처리가 보류되었습니다.", flush=True)
+                time.sleep(60)
+                continue
+            if delay:
+                for _ in listener.notifies(timeout=delay,stop_after=1):
+                    break
