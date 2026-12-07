@@ -11,7 +11,7 @@ Linux/amd64 서버에 curl, tar, OpenSSL, Docker Engine과 Compose v2를 준비�
 ```sh
 mkdir -p hk-ai-knowledge-archive
 cd hk-ai-knowledge-archive
-curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.8.0/hk-ai-knowledge-archive-install.tar.gz
+curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.9.0/hk-ai-knowledge-archive-install.tar.gz
 tar xzf installer.tar.gz
 sh install.sh
 ```
@@ -27,8 +27,8 @@ sh install.sh
 
 | 서비스 | Linux/amd64 이미지 |
 |---|---|
-| 웹·유지관리·AI 분석·Telegram 질문 | `ghcr.io/danhk0612/hk-ai-knowledge-archive:v1.8.0` |
-| Telegram 수신기 | `ghcr.io/danhk0612/hk-ai-knowledge-archive-telegram:v1.8.0` |
+| 웹·유지관리·AI 분석·Telegram 질문 | `ghcr.io/danhk0612/hk-ai-knowledge-archive:v1.9.0` |
+| Telegram 수신기 | `ghcr.io/danhk0612/hk-ai-knowledge-archive-telegram:v1.9.0` |
 
 PostgreSQL은 Compose에 digest로 고정된 pgvector 이미지를 사용합니다. 설치 묶음은 동일 버전의 이미지 태그를 사용합니다. v1.4.0의 기존 Git 소스 압축본은 로컬 빌드 방식이며, 이미지로 설치할 때는 릴리스의 **hk-ai-knowledge-archive-install.tar.gz**를 사용하세요.
 
@@ -102,7 +102,7 @@ Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegr
 기존 설치에서는 NAS 백업으로 일관된 복구 지점을 확보하고, **기존 설치 디렉터리에서 같은 Compose 프로젝트·네트워크·볼륨 설정**을 사용합니다. 기존 설치 폴더에서 원하는 릴리스의 설치 묶음을 받아 배포 파일을 갱신하세요. 묶음에는 서버의 비밀값을 담은 `.env`가 포함되지 않습니다.
 
 ```sh
-curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.8.0/hk-ai-knowledge-archive-install.tar.gz
+curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.9.0/hk-ai-knowledge-archive-install.tar.gz
 tar xzf installer.tar.gz
 sh install.sh
 curl -f http://127.0.0.1:18473/health
