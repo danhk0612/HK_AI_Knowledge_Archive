@@ -172,6 +172,8 @@
 <form method="post" class="editor"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">새 자료 AI 처리 간격 (분)<input type="number" name="interval_minutes" min="0" max="2147483647" step="1" value="{{ analysis_control.interval_minutes if analysis_control.interval_minutes is not none else '' }}">
 <small>비우면 기존 일일 처리 시간을 사용합니다. 0분은 수집 직후, 1분 이상은 지정한 간격마다 대기 자료를 처리합니다.</small></label>
+<label class="field">개별 AI 분석을 생략할 글자 수<input type="number" min="0" max="2147483647" step="1" name="skip_text_chars" value="{{ analysis_control.skip_text_chars }}">
+<small>0은 제한 없음입니다. 앞뒤 공백을 뺀 본문이 설정값 이하이면 자동 요약·임베딩을 생략합니다. 첨부는 계속 분석하며, 짧은 원문도 검색과 답장의 근거로 사용합니다.</small></label>
 <label><input type="checkbox" name="auto_resume" {% if analysis_control.auto_resume %}checked{% endif %}> AI 연결이 다시 활성화되면 미처리 자료 자동 처리</label>
 <button name="action" value="backlog_options">자동 처리 설정 저장</button></form>
 <h2>비용 기록</h2>{% if usage %}<div class="table-wrap"><table><thead><tr><th>기간 (UTC)</th><th>역할</th><th>연결 / 모델</th><th>보고된 토큰 합계</th><th>금액 (USD)</th><th>상태</th></tr></thead><tbody>

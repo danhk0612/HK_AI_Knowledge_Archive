@@ -569,7 +569,7 @@ def register(app):
                     g.db.execute(f"DELETE FROM {table}")
                 g.db.execute("""INSERT INTO ai_gateway(gateway,enabled,key_source)
                              VALUES('openai',false,'none'),('openrouter',false,'none')""")
-                g.db.execute("UPDATE analysis_control SET ready=false,auto_resume=false,question_input_limit=NULL,interval_minutes=NULL,next_run_at=NULL")
+                g.db.execute("UPDATE analysis_control SET ready=false,auto_resume=false,question_input_limit=NULL,interval_minutes=NULL,next_run_at=NULL,skip_text_chars=0")
                 g.db.execute("UPDATE retention SET days=NULL")
                 setup_token = secrets.token_urlsafe(32)
                 state = g.db.execute("""UPDATE installation SET complete=false,site_name=NULL,chat_mode=NULL,installer_id=NULL,
@@ -619,6 +619,11 @@ def register(app):
             if form.get("action") in ("backlog_options","backlog_run"):
                 control = g.db.execute("SELECT * FROM analysis_control FOR UPDATE").fetchone()
                 if form["action"] == "backlog_options":
+                    if "skip_text_chars" in form:
+                        value = form["skip_text_chars"].strip() or "0"
+                        if not re.fullmatch(r"[0-9]{1,10}",value) or int(value)>2147483647:
+                            abort(400,"글자 수는 0~2147483647 사이의 정수로 입력하세요.")
+                        g.db.execute("UPDATE analysis_control SET skip_text_chars=%s",(int(value),))
                     g.db.execute("UPDATE analysis_control SET auto_resume=%s",(form.get("auto_resume")=="on",))
                     if "interval_minutes" in form:
                         value = form["interval_minutes"].strip()
@@ -878,6 +883,7 @@ def register(app):
             coalesce(p.name,m.metadata->>'sender') name,
             coalesce((SELECT CASE
                 WHEN d.version=s.version THEN CASE WHEN c.summary IS NOT NULL THEN '분석 완료' ELSE '분석할 내용 없음' END
+                WHEN EXISTS (SELECT 1 FROM short_analysis_text x WHERE (x.chat,x.id)=(s.chat,s.id)) THEN '개별 분석 생략 · 짧은 본문'
                 WHEN coalesce(s.body,'')='' AND s.file_status IS DISTINCT FROM 'ready' THEN '분석할 내용 없음'
                 WHEN m.analysis_queue='review' THEN '검토 필요'
                 WHEN m.analysis_queue='requested' THEN '처리 요청됨'

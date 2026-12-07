@@ -5,7 +5,7 @@ import json
 
 import requests
 
-from archive.ai import QuestionBudget, Unavailable, answer, call
+from archive.ai import QuestionBudget, Unavailable, answer, call, reply_evidence
 from archive.consent_files import eligible_source
 from archive.consent import telegram_human_member
 from archive.credentials import unseal
@@ -114,13 +114,17 @@ def publish_overview(db, payload, chat, authors, sources, post, invoke):
         condition="s.sent_at::date=%s::date"
         params=[value]
         prompt="지정일의 핵심 내용과 명시된 결정·후속 작업을 한국어로 세 줄 이내로 정리하세요. 추측하지 마세요."
+    # Keep simple acknowledgments from crowding out the day's substantive records.
+    priority = """(s.kind='text' AND btrim(s.body) IN ('ㅋㅋ','ㅎㅎ','감사합니다','감사합니다.','네','넵')
+                   AND NOT (coalesce(s.metadata,'{}') ? 'reply_id')) ASC,""" if name=="digest" else ""
     rows=db.execute(f"""WITH selected AS MATERIALIZED (
-        SELECT s.chat,s.id,s.version,s.body,s.kind,s.sent_at FROM ai_source s JOIN message m USING(chat,id)
+        SELECT s.chat,s.id,s.version,s.body,s.kind,s.sent_at,archive_reply_id(s.metadata) AS parent FROM ai_source s JOIN message m USING(chat,id)
         WHERE s.chat=%s AND NOT m.desktop AND concat(s.id,'/',s.version)=ANY(%s::text[])
           AND {condition} AND (btrim(s.body)<>'' OR (s.kind NOT IN ('contact','location') AND EXISTS(
               SELECT 1 FROM attachment a WHERE (a.chat,a.id)=(s.chat,s.id))))
-        ORDER BY s.sent_at DESC,s.id DESC LIMIT 8)
-        SELECT s.id,s.version,concat_ws(E'\n',s.body,a.content) AS content FROM selected s
+        ORDER BY {priority} s.sent_at DESC,s.id DESC LIMIT 8)
+        SELECT s.id,s.version,concat_ws(E'\n',CASE WHEN s.parent IN (SELECT id FROM selected)
+            THEN concat('원문 #',s.parent,'에 대한 답장') END,s.body,a.content) AS content FROM selected s
         LEFT JOIN LATERAL (SELECT string_agg(concat_ws(' ',filename,body),E'\n' ORDER BY filename,pos) content
             FROM (SELECT f.filename,p.pos,p.body FROM attachment f LEFT JOIN attachment_passage p USING(object_key)
                   WHERE (f.chat,f.id)=(s.chat,s.id) AND s.kind NOT IN ('contact','location')
@@ -128,6 +132,10 @@ def publish_overview(db, payload, chat, authors, sources, post, invoke):
         ORDER BY s.sent_at DESC,s.id DESC""",(chat,sources,*params,terms)).fetchall()
     if len(rows)<(2 if name=="search" else 1):
         return
+    if name=="digest":
+        period=db.execute("SELECT %s::date AS start,(%s::date+1) AS end",(value,value)).fetchone()
+        for reply in reply_evidence(db,[r["id"] for r in rows],sources,period["start"],period["end"],live_only=True):
+            rows.append({**reply,"content":reply["body"]})
     evidence=[]
     for row in rows:
         content=row["content"]

@@ -24,6 +24,10 @@ class Gateways(ArchiveFixture, unittest.TestCase):
             def save(value):
                 return client.post("/admin",data={"csrf":"test","action":"backlog_options","interval_minutes":value}).status_code
             self.assertEqual(save("-1"),400)
+            options={"csrf":"test","action":"backlog_options","skip_text_chars":"2"}
+            self.assertEqual(client.post("/admin",data=options).status_code,302)
+            self.assertEqual(self.db.execute("SELECT skip_text_chars FROM analysis_control").fetchone()["skip_text_chars"],2)
+            self.assertEqual(client.post("/admin",data={**options,"skip_text_chars":"-1"}).status_code,400)
             self.assertEqual(save("5"),302)
             self.db.execute("UPDATE analysis_control SET ready=true")
             self.assertGreater(analysis_step(self.db),0)

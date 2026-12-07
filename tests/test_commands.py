@@ -120,8 +120,15 @@ class Commands(ArchiveFixture,unittest.TestCase):
         self.assertIn("검색 결과 비교",replies[-1]["text"])
         run("digest","2026-12-02",allowed)
         self.assertEqual(model.call_count,1)
+        db.execute("""INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted)
+            SELECT 7,i,1,7,'2026-12-03 13:00','text','감사합니다',false FROM generate_series(6,15) i""")
+        allowed.extend(f"{i}/1" for i in range(6,16))
+        db.execute("""UPDATE message SET body='보류',metadata='{"reply_id":1}' WHERE id=5""")
         run("digest","2026-12-03",allowed)
         self.assertIn("일일 브리핑",replies[-1]["text"])
+        digest={s["id"]:s["text"] for s in json.loads(model.call_args.args[1]["messages"][1]["content"])["sources"]}
+        self.assertIn(1,digest)
+        self.assertIn("원문 #1에 대한 답장",digest[5])
         def change(*args):
             db.execute("UPDATE message SET version=2 WHERE id=2")
             return model.return_value

@@ -1,5 +1,7 @@
 # 현재 상태
 
+- 관리자 글자 수 기준 이하인 일반 텍스트는 개별 자동 분석에서 생략한다. 격리 시험 `test_discussion.Discussion.test_short_replies_remain_evidence`에서 경계값·첨부 예외, AI 동의 및 원문 버전, 같은 날짜 주제의 후속 답장과 삭제 반영을 확인했다. Telegram 브리핑의 단순 반응 우선순위와 출처 범위는 `test_commands.Commands.test_overview_scope_and_change_during_generation`으로 검증했다. 실제 모델의 답변 품질은 미측정이다.
+
 - 관리자 AI 처리 간격은 빈 값으로 기존 일일 시간대를 유지하고 0분이면 수집 트랜잭션 커밋 알림으로 분석기를 깨운다. 격리 PostgreSQL에서 커밋·롤백, 첨부 준비 알림, 양수 간격 대기, AI 비활성 및 초기화를 확인했다. 설정·처리 시험은 `test_gateways.Gateways.test_analysis_interval`로 실행하며 실제 모델 호출은 보류했다.
 
 ## v1 검증 범위
