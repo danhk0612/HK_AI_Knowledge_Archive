@@ -38,7 +38,14 @@ def withdraw(db, author):
 
 
 def invalidate_sources(db, chat, ids, deleted):
+    originals = ids
+    # Context contains raw text only. Never cascade deletion to the dependent messages.
+    dependents = db.execute("SELECT DISTINCT id FROM analysis_context WHERE chat=%s AND source_id=ANY(%s)",
+                            (chat,ids)).fetchall()
+    if dependents:
+        ids = list(set(ids).union(r["id"] for r in dependents))
     params = (chat, ids)
+    db.execute("DELETE FROM analysis_context WHERE chat=%s AND id=ANY(%s)",params)
     db.execute(
         "DELETE FROM discussion WHERE id IN (SELECT discussion FROM discussion_source WHERE chat=%s AND id=ANY(%s))",
         params,
@@ -48,15 +55,20 @@ def invalidate_sources(db, chat, ids, deleted):
         params,
     )
     db.execute(
-        """DELETE FROM daily_result d USING classification c, topic t WHERE
-        d.chat=c.chat AND d.id=c.id AND c.topic=t.id AND t.source_chat=%s AND t.source_id=ANY(%s)""",
-        params,
+        """WITH affected AS (
+            SELECT id FROM topic WHERE source_chat=%s AND source_id=ANY(%s)
+            UNION SELECT topic FROM topic_source WHERE chat=%s AND id=ANY(%s)
+        ), stale AS (
+            DELETE FROM daily_result d USING classification c, affected a
+            WHERE d.chat=c.chat AND d.id=c.id AND c.topic=a.id
+        )
+        DELETE FROM topic WHERE id IN (SELECT id FROM affected)""",
+        params + params,
     )
-    db.execute("DELETE FROM topic WHERE source_chat=%s AND source_id=ANY(%s)", params)
     db.execute("DELETE FROM daily_result WHERE chat=%s AND id=ANY(%s)", params)
     if deleted:
-        db.execute("DELETE FROM classification WHERE chat=%s AND id=ANY(%s)", params)
-    else:
+        db.execute("DELETE FROM classification WHERE chat=%s AND id=ANY(%s)", (chat,originals))
+    if not deleted or dependents:
         db.execute(
             "DELETE FROM classification WHERE chat=%s AND id=ANY(%s) AND NOT manual", params
         )
@@ -114,7 +126,8 @@ def apply(
                 deleted = excluded = True
     if deleted and old:
         version = max(version, old["version"])
-    invalidate_sources(db, chat, [message_id], deleted)
+    if old:
+        invalidate_sources(db, chat, [message_id], deleted)
     db.execute("DELETE FROM attachment WHERE chat=%s AND id=%s", key)
     db.execute(
         """INSERT INTO message(chat,id,version,author,sent_at,kind,body,deleted,metadata,bot_source)

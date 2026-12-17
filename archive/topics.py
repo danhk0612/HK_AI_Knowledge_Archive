@@ -20,6 +20,7 @@ def change_topic(db, form):
         if not db.execute("SELECT id FROM topic WHERE id=%s", (dest,)).fetchone():
             abort(404)
     db.execute("UPDATE topic SET source_chat=NULL,source_id=NULL WHERE id=%s", (dest,))
+    db.execute("DELETE FROM topic_source WHERE topic=%s", (dest,))
     if action == "rename":
         name = form["name"].strip()
         if not name:

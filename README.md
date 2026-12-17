@@ -11,7 +11,7 @@ Linux/amd64 서버에 curl, tar, OpenSSL, Docker Engine과 Compose v2를 준비�
 ```sh
 mkdir -p hk-ai-knowledge-archive
 cd hk-ai-knowledge-archive
-curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.9.1/hk-ai-knowledge-archive-install.tar.gz
+curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.10.0/hk-ai-knowledge-archive-install.tar.gz
 tar xzf installer.tar.gz
 sh install.sh
 ```
@@ -27,8 +27,8 @@ sh install.sh
 
 | 서비스 | Linux/amd64 이미지 |
 |---|---|
-| 웹·유지관리·AI 분석·Telegram 질문 | `ghcr.io/danhk0612/hk-ai-knowledge-archive:v1.9.1` |
-| Telegram 수신기 | `ghcr.io/danhk0612/hk-ai-knowledge-archive-telegram:v1.9.1` |
+| 웹·유지관리·AI 분석·Telegram 질문 | `ghcr.io/danhk0612/hk-ai-knowledge-archive:v1.10.0` |
+| Telegram 수신기 | `ghcr.io/danhk0612/hk-ai-knowledge-archive-telegram:v1.10.0` |
 
 PostgreSQL은 Compose에 digest로 고정된 pgvector 이미지를 사용합니다. 설치 묶음은 동일 버전의 이미지 태그를 사용합니다. v1.4.0의 기존 Git 소스 압축본은 로컬 빌드 방식이며, 이미지로 설치할 때는 릴리스의 **hk-ai-knowledge-archive-install.tar.gz**를 사용하세요.
 
@@ -82,6 +82,10 @@ Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegr
 
 **시스템 관리**에서 OpenAI 공식 API 또는 OpenRouter의 키를 등록하고 연결 사용을 켭니다. 역할별 모델, 전체·역할별 월 한도와 호출당 예약액은 필요할 때 입력합니다. 세 금액을 모두 비워도 호출할 수 있습니다. 월 한도 0은 호출 중지이며, 월 한도만 입력하면 호출당 0.01 USD(설정한 월 한도가 더 작으면 그 금액)를 예약합니다. OpenAI 공식 API는 연결한 계정의 모델 목록을 조회해 선택할 수 있습니다. 미처리 자료는 관리자가 직접 실행하거나 재활성화 시 자동 처리하도록 설정합니다. 재활성화 시 자동 처리의 기본값은 꺼짐입니다. 새 자료의 AI 처리 간격은 분 단위로 설정합니다. 비우면 기존 일일 시간대를 유지하고, 0분은 수집 완료 직후, 양수는 설정한 간격마다 대기 자료를 처리합니다. 개별 분석 생략 글자 수는 기본 0(제한 없음)입니다. 양수로 설정하면 해당 글자 수 이하의 일반 텍스트는 자동 요약·임베딩 대기에서 제외됩니다. 기준을 낮추면 아직 분석하지 않은 원문도 다시 대상이 됩니다. 명시적인 답장 관계는 질문과 브리핑에서 근거로 활용하며, 같은 날짜의 주제 요약에도 연결합니다.
 
+**개별 분석 문맥**은 기본적으로 같은 Telegram 주제에서 직전 15분과 답장 원문 3단계를 참고합니다. 참고 본문은 총 10건·2,000자까지이며, 짧은 대화도 포함됩니다. 과거 유사 자료 검색은 기본적으로 꺼져 있습니다. 문맥 사용 시 입력 토큰이 늘고 유사 자료 검색을 켜면 임베딩 비용이 추가될 수 있습니다. 기존 분석에 새 설정을 적용하려면 AI 설정에서 기간과 비용 확인란을 선택해 재분석을 요청하세요.
+
+**주제 관리**에서 관리자는 최근 종합 검토 결과를 확인하고 미분류 자료를 다시 검토할 수 있습니다. 업데이트 후 첫 자동 검토에는 기존 요약과 임베딩도 사용하며 요약 모델 호출 비용이 발생할 수 있습니다. 직접 편집한 주제 이름과 태그는 유지됩니다.
+
 <details>
 <summary>질문 근거·토큰 한도·OpenAI 비용 처리</summary>
 
@@ -102,7 +106,7 @@ Telegram 그룹의 `/ask 질문`과 `/ask@봇이름 질문`은 선택형 `telegr
 기존 설치에서는 NAS 백업으로 일관된 복구 지점을 확보하고, **기존 설치 디렉터리에서 같은 Compose 프로젝트·네트워크·볼륨 설정**을 사용합니다. 기존 설치 폴더에서 원하는 릴리스의 설치 묶음을 받아 배포 파일을 갱신하세요. 묶음에는 서버의 비밀값을 담은 `.env`가 포함되지 않습니다.
 
 ```sh
-curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.9.1/hk-ai-knowledge-archive-install.tar.gz
+curl -fL -o installer.tar.gz https://github.com/danhk0612/HK_AI_Knowledge_Archive/releases/download/v1.10.0/hk-ai-knowledge-archive-install.tar.gz
 tar xzf installer.tar.gz
 sh install.sh
 curl -f http://127.0.0.1:18473/health

@@ -26,6 +26,7 @@ from flask import (
 from archive.access import ConsentRequired, admit, eligible, require_current_member, room_access, set_admin, verify_membership
 from archive.ai import GATEWAYS, Unavailable, answer, configure_gateway, environment_gateway, gateway_settings, has_key, openai_models, refresh_analysis, request_backlog
 from archive.consent_files import collection_limits
+from archive.context import request_reanalysis
 from archive.import_job import BACKGROUND_THRESHOLD, WORK_LOCK, enqueue
 from archive.search import SearchSyntax, parse_search, search_condition
 from archive.branding import LIMIT as BRAND_LIMIT, VERSIONS as BRAND_VERSIONS, read_brand
@@ -652,7 +653,12 @@ def register(app):
                     g.db.execute(f"DELETE FROM {table}")
                 g.db.execute("""INSERT INTO ai_gateway(gateway,enabled,key_source)
                              VALUES('openai',false,'none'),('openrouter',false,'none')""")
-                g.db.execute("UPDATE analysis_control SET ready=false,auto_resume=false,question_input_limit=NULL,interval_minutes=NULL,next_run_at=NULL,skip_text_chars=0")
+                g.db.execute("""UPDATE analysis_control SET ready=false,auto_resume=false,question_input_limit=NULL,
+                    interval_minutes=NULL,next_run_at=NULL,skip_text_chars=0,context_enabled=DEFAULT,
+                    context_minutes=DEFAULT,context_count=DEFAULT,context_chars=DEFAULT,reply_depth=DEFAULT,
+                    context_similar=DEFAULT,context_same_thread=DEFAULT""")
+                g.db.execute("""UPDATE topic_review SET requested=false, last_run=NULL, created=0,
+                    updated=0, assigned=0, failed=false, cycle=0, finished=true""")
                 g.db.execute("UPDATE retention SET days=NULL")
                 setup_token = secrets.token_urlsafe(32)
                 state = g.db.execute("""UPDATE installation SET complete=false,site_name=NULL,chat_mode=NULL,installer_id=NULL,
@@ -693,6 +699,29 @@ def register(app):
                     selected_chat=%s,chat_mode=coalesce(chat_mode,'group'),receiver_revision=receiver_revision+1,
                     session_revision=session_revision+%s""",(encrypted,bot["username"],chat,int(changed_bot)))
                 return redirect(url_for("admin",section="telegram"))
+            if form.get("action") == "context_options":
+                values = []
+                for key,label,low,high in (("context_minutes","참고 시간",1,120),
+                                            ("context_count","메시지 수",1,30),
+                                            ("context_chars","문맥 글자 수",100,8000),
+                                            ("reply_depth","답장 추적 단계",0,5)):
+                    value = form.get(key,"").strip()
+                    if not re.fullmatch(r"[0-9]{1,4}",value) or not low<=int(value)<=high:
+                        abort(400,f"{label} 항목에 {low}~{high} 사이의 정수를 입력하세요.")
+                    values.append(int(value))
+                g.db.execute("""UPDATE analysis_control SET context_minutes=%s,context_count=%s,
+                    context_chars=%s,reply_depth=%s,context_enabled=%s,context_similar=%s,context_same_thread=%s""",
+                    (*values,form.get("context_enabled")=="on",form.get("context_similar")=="on",
+                     form.get("context_same_thread")=="on"))
+                return redirect(url_for("admin",section="ai",_anchor="analysis-context"))
+            if form.get("action") == "reanalyze":
+                start,end = date_range(form)
+                if not start or not end or form.get("confirm_reanalysis")!="on":
+                    abort(400,"시작일과 종료일을 지정하고 재분석 비용을 확인하세요.")
+                if not g.db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]:
+                    abort(400,"요약과 임베딩 연결을 먼저 설정하세요.")
+                session["reanalysis_count"] = request_reanalysis(g.db,start.date(),end.date()-timedelta(days=1))
+                return redirect(url_for("admin",section="ai",_anchor="reanalyze"))
             if form.get("action") == "reindex":
                 if not g.db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]:
                     abort(400,"AI 연결과 모델을 먼저 설정하세요.")
@@ -877,6 +906,7 @@ def register(app):
         elif section == "ai":
             context = dict(
                 model_roles=MODEL_ROLES,
+                reanalysis_count=session.pop("reanalysis_count",None),
                 analysis_control=g.db.execute("SELECT * FROM analysis_control").fetchone(),
                 outdated=g.db.execute("SELECT count(*) n,count(*) FILTER(WHERE reindex_requested) queued FROM outdated_embedding").fetchone(),
                 source_counts=g.db.execute("""SELECT count(*) total,count(*) FILTER(WHERE s.id IS NULL) excluded
@@ -1308,10 +1338,28 @@ def register(app):
     @authenticated
     def topics():
         if request.method == "POST":
-            change_topic(g.db, request.form)
+            if request.form.get("action") == "review_topics":
+                if not g.is_admin:
+                    abort(403)
+                if not g.db.execute("SELECT ready FROM analysis_control").fetchone()["ready"]:
+                    abort(400, "요약과 임베딩 연결을 먼저 설정하세요.")
+                queued = g.db.execute("""UPDATE topic_review SET requested=true
+                    WHERE NOT requested AND finished""")
+                if queued.rowcount:
+                    g.db.execute("NOTIFY archive_analysis")
+            else:
+                change_topic(g.db, request.form)
             return redirect(url_for("topics"))
+        review = None
+        if g.is_admin:
+            review = g.db.execute("""SELECT r.*, a.ready,
+                (SELECT count(*) FROM ai_source s JOIN daily_result d USING(chat,id,version)
+                    JOIN classification c USING(chat,id)
+                    WHERE c.topic IS NULL AND NOT c.manual AND c.summary IS NOT NULL
+                      AND c.embedding IS NOT NULL) AS unclassified
+                FROM topic_review r CROSS JOIN analysis_control a""").fetchone()
         return render_template(
-            "topics.html",
+            "topics.html", review=review,
             topics=g.db.execute("SELECT * FROM topic ORDER BY name,id").fetchall(),
         )
 

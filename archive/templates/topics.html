@@ -2,6 +2,26 @@
 {% block title %}주제 관리 · {{ site_name }}{% endblock %}
 {% block content %}
 <h1>주제 관리</h1>
+{% if review %}
+<section aria-labelledby="review-title">
+<h2 id="review-title">AI 주제 종합 검토</h2>
+<p role="status">미분류 자료 {{ review.unclassified }}건 ·
+{% if not review.ready %}요약과 임베딩 연결이 필요합니다.
+{% elif review.requested %}실행 대기 중
+{% elif not review.finished %}검토 중
+{% elif review.failed %}검토 실패
+{% elif review.last_run %}검토 완료
+{% else %}아직 실행한 기록이 없습니다.{% endif %}</p>
+{% if review.last_run %}<p>최근 실행 <time datetime="{{ review.last_run.isoformat() }}">{{ review.last_run.strftime('%Y.%m.%d %H:%M %Z') }}</time>
+· 주제 생성 {{ review.created }}개 · 갱신 {{ review.updated }}개 · 자료 배정 {{ review.assigned }}건</p>{% endif %}
+<form method="post" class="editor">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<small id="review-cost">미분류 자료를 다시 검토할 때 AI 호출 비용이 발생할 수 있습니다.</small>
+<div class="actions"><button name="action" value="review_topics" aria-describedby="review-cost" {% if not review.ready or review.requested or not review.finished %}disabled{% endif %}>지금 검토하기</button>
+<a href="{{ url_for('topics') }}">상태 새로고침</a></div>
+</form>
+</section>
+{% endif %}
 <form method="post" class="room-create"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">새 주제 이름<input required name="name"></label><button name="action" value="create">주제 만들기</button></form>
 {% if topics %}<div class="table-wrap"><table><thead><tr><th>주제</th><th>태그</th><th>편집</th></tr></thead>

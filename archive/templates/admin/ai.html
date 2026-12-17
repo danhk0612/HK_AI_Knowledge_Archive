@@ -57,6 +57,26 @@
 <small>0은 제한 없음입니다. 앞뒤 공백을 뺀 본문이 설정값 이하이면 자동 요약·임베딩을 생략합니다. 첨부는 계속 분석하며, 짧은 원문도 검색과 답장의 근거로 사용합니다.</small></label>
 <label><input type="checkbox" name="auto_resume" {% if analysis_control.auto_resume %}checked{% endif %}> AI 연결이 다시 활성화되면 미처리 자료 자동 처리</label>
 <button name="action" value="backlog_options">자동 처리 설정 저장</button></form>
+<h2 id="analysis-context">개별 분석 문맥</h2>
+<p>요약과 의미 검색에 이전 대화를 참고합니다. 참고하는 내용이 많을수록 AI 입력 비용이 늘어날 수 있습니다.</p>
+<form method="post" class="paper form-grid"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="full-row"><input type="checkbox" name="context_enabled" {% if analysis_control.context_enabled %}checked{% endif %}> 개별 분석에 이전 대화 참고</label>
+<label class="field">직전 대화 참고 시간 (분)<input required type="number" name="context_minutes" min="1" max="120" value="{{ analysis_control.context_minutes }}"></label>
+<label class="field">최대 참고 메시지 수<input required type="number" name="context_count" min="1" max="30" value="{{ analysis_control.context_count }}"></label>
+<label class="field">참고 문맥 최대 글자 수<input required type="number" name="context_chars" min="100" max="8000" value="{{ analysis_control.context_chars }}"></label>
+<label class="field">답장 원문 추적 단계 (0이면 해제)<input required type="number" name="reply_depth" min="0" max="5" value="{{ analysis_control.reply_depth }}"></label>
+<label><input type="checkbox" name="context_same_thread" {% if analysis_control.context_same_thread %}checked{% endif %}> 같은 Telegram 주제 안에서만 참고</label>
+<label><input type="checkbox" name="context_similar" {% if analysis_control.context_similar %}checked{% endif %}> 과거 유사 자료 추가 검색 (최대 3건, 임베딩 비용 추가 가능)</label>
+<button name="action" value="context_options">문맥 설정 저장</button></form>
+<h2 id="reanalyze">기간별 재분석</h2>
+<p>저장한 설정으로 선택한 기간의 분석 완료 자료를 다시 처리합니다. 문맥 설정을 변경했다면 먼저 저장하세요.</p>
+{% if reanalysis_count is not none %}<p role="status">재분석 요청 {{ reanalysis_count }}건{% if not reanalysis_count %} · 새로 요청할 자료가 없습니다.{% endif %}</p>{% endif %}
+{% if not analysis_control.ready %}<p>요약과 임베딩 연결을 먼저 설정하세요.</p>{% endif %}
+<form method="post" class="paper form-grid"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label class="field">시작일<input required type="date" name="start"></label>
+<label class="field">종료일 (당일 포함)<input required type="date" name="end"></label>
+<label class="full-row"><input required type="checkbox" name="confirm_reanalysis"> 기존 분석 결과가 변경되고 추가 AI 비용이 발생할 수 있음을 확인했습니다.</label>
+<button name="action" value="reanalyze" {% if not analysis_control.ready %}disabled{% endif %}>선택 기간 재분석 요청</button></form>
 <h2>비용 기록</h2><p>UTC 월별 합계입니다. 요청 건수에는 응답을 확인하지 못한 요청도 포함됩니다. OpenAI 공식 API는 토큰을 보고하며, 실제 청구 금액은 OpenAI에서 확인할 수 있습니다. 예약액은 청구액과 별도로 표시합니다.</p>{% if usage %}<div class="table-wrap"><table><thead><tr><th>월 (UTC)</th><th>역할</th><th>연결 / 모델</th><th>요청 건수</th><th>최근 요청 (한국시간)</th><th>보고된 토큰 합계</th><th>보고 금액 (USD)</th><th>미정산 예약액 (USD)</th><th>상태</th></tr></thead><tbody>
 {% for u in usage %}<tr><td>{{ u.period.strftime('%Y-%m') }}</td><td>{{ model_roles[u.role][0] ~ " · " if u.role in model_roles else "" }}{{ u.role }}</td><td>{{ u.gateway or '미기록' }} / {{ u.model or '미기록' }}</td><td>{{ u.requests }}</td><td>{{ u.latest_kst.strftime('%m.%d %H:%M:%S') if u.latest_kst else '시각 미기록' }}</td><td>{{ u.tokens if u.tokens is not none else '미보고' }}</td><td>{{ u.amount if u.settled else '미보고' }}</td><td>{{ u.amount if not u.settled and u.amount is not none else '—' }}</td><td>{{ '정산' if u.settled else ('예약' if u.amount is not none else '예약 없음') }}</td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p>기록된 비용이 없습니다.</p>{% endif %}
